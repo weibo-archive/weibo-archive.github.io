@@ -312,17 +312,16 @@ async function showHome(token) {
   const url = (title) => esc(topicUrl(month.month, title));
   const heat = (b) => `<span data-heat="${esc(b.title)}" data-label="热度 "></span>`;
   const [lead, ...second] = top;
-  const recent = lead ? seenLately(lead.title) : [];
 
   main.innerHTML = `<div class="wrap">
     <div class="front">
       ${
         lead
           ? `<div class="lead"><a href="${url(lead.title)}">
-        <p class="kicker"><b>头条</b>${timeText(snap.time)} 排第 1　${heat(lead)}</p>
+        <p class="kicker"><b>头条</b><span>${timeText(snap.time)} 排第 1</span>${heat(lead)}<span>${stay(lead)}</span></p>
         <h1>${headline(lead.title)}</h1>
-        <p class="excerpt" data-excerpt="${esc(lead.title)}" data-length="220"></p></a>
-        ${recent.length > 1 ? `<figure><figcaption class="dim">最近一天的排名</figcaption><svg class="chart" role="img" aria-label="头条最近一天的排名"></svg></figure>` : ""}</div>`
+        <p class="excerpt" data-excerpt="${esc(lead.title)}" data-length="220"></p>
+        <div class="voices"></div></a></div>`
           : ""
       }
       <div class="second">${second
@@ -339,25 +338,32 @@ async function showHome(token) {
       .map((b) => row(month, snap, b, topicUrl(month.month, b.title)))
       .join("")}</div></section>
     <section class="longest" hidden></section></div>`;
-  if (recent.length > 1) chart(main.querySelector(".lead svg"), lately, recent);
   addHeat(token, snap);
   showYears(token, snap.time.slice(0, 10));
   showLongest(token, snap.time);
   top.forEach(async ({ title }) => {
     const posts = await getPosts(snap, title).catch(() => []);
     if (token !== view) return;
-    const best = group(posts).find((p) => plain(p.text).length > 20 && !p.notes.includes("推广"));
+    const [best, ...others] = group(posts).filter((p) => plain(p.text).length > 20 && !p.notes.includes("推广"));
     const el = [...main.querySelectorAll("[data-excerpt]")].find((e) => e.dataset.excerpt === title);
     if (!best || !el) return;
-    const text = best.text
-      .replaceAll(`#${title}#`, "")
-      .replace(/#([^#\n]{1,60})#/g, "$1 ")
-      .replace(/\S{1,20}的微博视频/g, "")
-      .replace(/\s+/g, " ")
-      .replace(/【\s*】/g, "")
-      .trim();
-    const length = +el.dataset.length;
-    el.textContent = `${best.user}：${text.slice(0, length)}${text.length > length ? "…" : ""}`;
+    const quote = (p, length) => {
+      const text = p.text
+        .replaceAll(`#${title}#`, "")
+        .replace(/#([^#\n]{1,60})#/g, "$1 ")
+        .replace(/\S{1,20}的微博视频/g, "")
+        .replace(/\s+/g, " ")
+        .replace(/【\s*】/g, "")
+        .trim();
+      return text.length > length ? `${text.slice(0, length)}…` : text;
+    };
+    el.textContent = `${best.user}：${quote(best, +el.dataset.length)}`;
+    // Two more voices under the leading story, where there is room beside the others.
+    if (title === lead.title)
+      main.querySelector(".voices").innerHTML = others
+        .slice(0, 2)
+        .map((p) => `<div><b>${esc(p.user)}</b><p>${esc(quote(p, 130))}</p>${p.likes ? `<small class="dim">赞 ${big(p.likes)}</small>` : ""}</div>`)
+        .join("");
   });
 }
 
