@@ -233,6 +233,9 @@ async function showHome(token, back) {
         await new Promise((resolve) => setTimeout(resolve));
       }
       busy = false;
+      // Asks again where the end is, for a fast scroll may be there already and is no change.
+      end.unobserve(next);
+      end.observe(next);
     } catch (e) {
       if (token !== view) return;
       next.innerHTML = failed(e);
@@ -242,7 +245,8 @@ async function showHome(token, back) {
       };
     }
   };
-  new IntersectionObserver(([{ isIntersecting }]) => isIntersecting && more(), { rootMargin: `${AHEAD}px 0px` }).observe(next);
+  const end = new IntersectionObserver((entries) => entries[entries.length - 1].isIntersecting && more(), { rootMargin: `${AHEAD}px 0px` });
+  end.observe(next);
 }
 
 /** Moves the next days from the queue to those on the page. After an error nothing is lost. */
