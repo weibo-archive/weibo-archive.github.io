@@ -279,7 +279,8 @@ async function showHome(token) {
       .replace(/【\s*】/g, "")
       .trim();
     if (text.length <= 20) continue;
-    main.querySelector(".excerpt").textContent = `${p.user}：${text.slice(0, 90)}${text.length > 90 ? "…" : ""}`;
+    const line = `${p.user}：${text}`;
+    main.querySelector(".excerpt").textContent = line.length > 84 ? `${line.slice(0, 84)}…` : line; // Two lines when wide.
     return;
   }
 }

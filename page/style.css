@@ -59,9 +59,9 @@ h2 .sort { margin-inline-start: auto; display: flex; gap: 16px; font-size: 15px;
 /* Front page: one leading story, then titles that get smaller */
 .front a { text-decoration: none; }
 .front i { font-style: normal; color: var(--dim); }
-.lead { display: block; padding: 64px 0 60px; text-align: center; }
-.lead h1 { font-size: clamp(42px, 7.6vw, 92px); font-weight: 900; line-height: 1.18; text-wrap: balance; margin: 14px 0 22px; }
-.lead .excerpt { max-width: 35em; min-height: 3.6em; margin-inline: auto; text-wrap: pretty; }
+.lead { display: block; padding: 28px 0 26px; }
+.lead h1 { font-size: 38px; font-weight: 900; line-height: 1.3; text-wrap: balance; margin: 4px 0 8px; }
+.lead .excerpt { max-width: 46em; min-height: 3.6em; text-wrap: pretty; }
 .second, .third { display: grid; grid-template-columns: 1fr 1fr; gap: 0 56px; }
 .second { border-top: 1px solid var(--ink); padding-block: 22px 14px; }
 .front .second a, .front .third a, #years a { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: baseline; }
@@ -214,8 +214,8 @@ svg .peak { fill: var(--red); font-size: 16px; font-weight: 900; }
   .day-row small { font-size: 12px; }
   .hours small { font-size: 11px; }
   .pause { padding-inline-start: 66px; }
-  .lead { padding: 36px 0 34px; text-align: start; }
-  .lead h1 { margin: 8px 0 14px; }
+  .lead { padding: 20px 0 18px; }
+  .lead h1 { font-size: 28px; }
   .second, .third, #years { grid-template-columns: 1fr; }
   .second { padding-block: 14px 8px; }
   .second a { font-size: 21px; padding: 7px 0; }
