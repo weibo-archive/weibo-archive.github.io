@@ -37,6 +37,9 @@ function notReady(error) {
 /** { snaps, topics, first, last }: how many are stored, and the times of the first and last board. */
 export const getStats = () => getJson(`${INDEX}/stats.json`);
 
+/** { "2021-09": [0, 0, 0, 5, ...] }: how many boards each day of a month has. */
+export const getDays = () => getJson(`${INDEX}/days.json`);
+
 /** Leading topics of this day in the years before, [[year, [title, ...]], ...], newest first. */
 export async function getYearsBefore(day) {
   const days = await getJson(`${INDEX}/years/${day.slice(5, 7)}.json`);

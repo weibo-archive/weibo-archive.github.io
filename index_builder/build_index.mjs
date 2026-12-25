@@ -7,6 +7,7 @@
 //   titles/2025.json   { "version", "months": { "2025-01": { titles, first, times, best } } }
 //
 //   stats.json     { "snaps", "topics", "first", "last" }, how much there is and from when
+//   days.json      { "2021-09": [0, 0, 0, 5, 24, ...], ... }, snapshots on each day of a month
 //   years/12.json  { "12-25": { "2021": [title, ...], ... }, ... }, the leading topics of
 //                  that day in every year, for "on this day"
 //
@@ -175,6 +176,7 @@ function summarize() {
     const months = readJson(join(out, 'months.json'), []);
     const all = new Set();
     const years = {};
+    const perDay = {};
     const times = [];
     let count = 0;
     for (const month of months) {
@@ -183,6 +185,8 @@ function summarize() {
         const days = snaps.map(id => new Date(timeOf(id) + 8 * 3600e3).toISOString());
         count += snaps.length;
         times.push(days[0], days[days.length - 1]);
+        perDay[month] = Array(new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).getUTCDate()).fill(0);
+        for (const day of days) perDay[month][day.slice(8, 10) - 1]++;
         const points = new Map();
         for (const [title, flat] of Object.entries(topics)) {
             all.add(title);
@@ -201,6 +205,7 @@ function summarize() {
     }
     mkdirSync(join(out, 'years'), { recursive: true });
     for (const [month, days] of Object.entries(years)) writeFileSync(join(out, 'years', `${month}.json`), JSON.stringify(days));
+    writeFileSync(join(out, 'days.json'), JSON.stringify(perDay));
     times.sort();
     const [first, last] = [times[0], times[times.length - 1]].map(t => t?.slice(0, 16));
     writeFileSync(join(out, 'stats.json'), JSON.stringify({ snaps: count, topics: all.size, first, last }));

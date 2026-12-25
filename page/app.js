@@ -1,4 +1,4 @@
-import { boardOf, getBoardDetails, getCourse, getMonth, getMonths, getPosts, getStats, getTitleFiles, getTitles, getYearsBefore, timeOf, weiboSearch } from "./source.js";
+import { boardOf, getBoardDetails, getCourse, getDays, getMonth, getMonths, getPosts, getStats, getTitleFiles, getTitles, getYearsBefore, timeOf, weiboSearch } from "./source.js";
 
 const main = document.getElementById("main");
 const searchBox = document.querySelector("#top input");
@@ -297,6 +297,8 @@ async function showSearch(token, query, year, y) {
     const i = title.toLowerCase().indexOf(word);
     return `${esc(title.slice(0, i))}<mark>${esc(title.slice(i, i + word.length))}</mark>${esc(title.slice(i + word.length))}`;
   };
+  const date = parseDate(query);
+  if (date?.length > 4) status.insertAdjacentHTML("afterend", `<p class="to-date"><a class="act" href="${boardUrl(date)}">按日期看${date.length > 7 ? dayText(date) : monthText(date)}</a></p>`);
   const files = await getTitleFiles();
   if (token !== view) return;
 
@@ -545,24 +547,155 @@ function chart(svg, span, seen) {
   watching.set(svg, observer);
 }
 
+/* ---------- a year of days ---------- */
+
+/** Understands 2022-12-7, 2022年12月7日, 20221207, 2022-12, 2022 and, in a known year, 12-7. */
+function parseDate(text, year) {
+  const t = text.normalize("NFKC").trim();
+  const [, y, m, d] =
+    t.match(/^(\d{4})(\d\d)(\d\d)?$/) ||
+    t.match(/^(\d{4})(?:\D+(\d{1,2})(?:\D+(\d{1,2}))?)?\D*$/) ||
+    (year && `${year}-${t}`.match(/^(\d{4})-(\d{1,2})\D+(\d{1,2})\D*$/)) ||
+    [];
+  if (!y || (m && (m < 1 || m > 12)) || (d && (d < 1 || d > daysIn(`${y}-${m}`)))) return null;
+  return [y, m, d].filter(Boolean).map((n) => n.padStart(2, "0")).join("-");
+}
+const daysIn = (month) => new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).getUTCDate();
+
+const dateForm = `<form class="jump"><input aria-label="输入日期" placeholder="输入日期，如 20221207" enterkeyhint="go" autocomplete="off" />
+  <button>去这天</button><span role="alert"></span></form>`;
+function useDateForm(year) {
+  const form = main.querySelector(".jump");
+  const [input, , note] = form.children;
+  input.oninput = () => (note.textContent = "");
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const date = parseDate(input.value, year);
+    if (date) go(boardUrl(date));
+    else note.textContent = input.value.trim() ? "没看懂这个日期，可以写成 2022-12-7" : "";
+  };
+}
+
+async function showYear(token, wanted) {
+  const [months, days] = await Promise.all([getMonths(), getDays().catch(() => null)]);
+  if (token !== view) return;
+  const years = [...new Set(months.map((m) => m.slice(0, 4)))].reverse();
+  const year = years.includes(wanted.slice(0, 4)) ? wanted.slice(0, 4) : years[0];
+  // Without counts, any day of a stored month can be tried.
+  const countsOf = (m) => (months.includes(m) ? days?.[m] || Array(daysIn(m)).fill(null) : Array(daysIn(m)).fill(0));
+  const stored = (y) => months.filter((m) => m.startsWith(y)).flatMap(countsOf).filter(Boolean).length;
+  const shade = (n) => (n > 20 ? 48 : n > 12 ? 34 : n > 5 ? 22 : 11);
+  const open = wanted.length === 7 ? wanted : [...months].reverse().find((m) => m.startsWith(year));
+  document.title = `${year}年 - 微博热搜存档`;
+
+  main.innerHTML = `<div class="wrap">
+    ${wanted && !wanted.startsWith(year) ? `<p class="gap dim" role="status">${+wanted.slice(0, 4)}年没有存档。</p>` : ""}
+    <div class="pick"><p class="years">${years
+      .map((y) => `<a href="${boardUrl(y)}" ${y === year ? 'aria-current="true"' : ""}>${y}${days ? `<span class="dim">${stored(y)} 天</span>` : ""}</a>`)
+      .join("")}</p>${dateForm}</div>
+    <div class="year-grid">${Array.from({ length: 12 }, (_, i) => {
+      const m = `${year}-${String(i + 1).padStart(2, "0")}`;
+      const has = months.includes(m);
+      return `<div class="month ${m === open ? "open" : ""}" ${has ? `data-month="${m}"` : ""}>
+        <h2><button ${has ? "" : "disabled"} aria-expanded="${m === open}">${i + 1}月</button>${has ? "" : '<span class="dim">没有存档</span>'}</h2>
+        <div class="grid">${[..."日一二三四五六"].map((d) => `<small>${d}</small>`).join("")}${"<span></span>".repeat(new Date(ms(`${m}-01`)).getUTCDay())}${countsOf(m)
+          .map((n, d) => {
+            const day = `${m}-${String(d + 1).padStart(2, "0")}`;
+            const label = `${dayText(day)}${n ? `，存了 ${n} 次` : ""}`;
+            return n === 0
+              ? `<span>${d + 1}</span>`
+              : `<a href="${boardUrl(day)}" title="${label}" aria-label="${label}" style="--n:${n ? shade(n) : 0}%">${d + 1}</a>`;
+          })
+          .join("")}</div></div>`;
+    }).join("")}</div>
+    ${days ? `<p class="legend dim">那天存的次数　少${[11, 22, 34, 48].map((n) => `<i style="--n:${n}%"></i>`).join("")}多　没有底色的日子没存到</p>` : ""}
+  </div>`;
+  useDateForm(year);
+  // On a phone the year is an overview first, and a month opens at a tap.
+  main.querySelectorAll("[data-month]").forEach(
+    (el) =>
+      (el.onclick = (e) => {
+        if (e.target.closest("a") || el.classList.contains("open")) return;
+        main.querySelectorAll(".month").forEach((other) => {
+          other.classList.toggle("open", other === el);
+          other.querySelector("button").setAttribute("aria-expanded", other === el);
+        });
+        el.scrollIntoView({ block: "nearest" });
+        history.replaceState(null, "", boardUrl(el.dataset.month));
+        here = location.hash;
+      })
+  );
+}
+
 /* ---------- board by date ---------- */
 
-let calendarOpen = false;
+/** Most of a day has been on the board by the evening, when most people read it. */
+const evening = (snaps) => {
+  const off = (s) => Math.abs(+s.time.slice(11, 13) * 60 + +s.time.slice(14, 16) - 20 * 60);
+  return snaps.reduce((a, b) => (off(b) < off(a) ? b : a));
+};
+
+const partOfDay = (time) => (100 * (+time.slice(11, 13) * 60 + +time.slice(14, 16))) / 1440;
+
+/** The day as a line to pick a time on, by tapping, dragging or with the arrow keys. */
+function useClock(snaps, snap) {
+  const track = main.querySelector(".track");
+  const knob = track.querySelector("b");
+  let at = snaps.indexOf(snap);
+  const move = (to) => {
+    at = Math.max(0, Math.min(snaps.length - 1, to));
+    const { time } = snaps[at];
+    knob.style.left = `${partOfDay(time)}%`;
+    knob.textContent = time.slice(11);
+    track.setAttribute("aria-valuenow", at);
+    track.setAttribute("aria-valuetext", time.slice(11));
+  };
+  const commit = () => snaps[at] !== snap && go(boardUrl(snaps[at].time));
+  const follow = (e) => {
+    const { left, width } = track.getBoundingClientRect();
+    const x = (100 * (e.clientX - left)) / width;
+    const off = (s) => Math.abs(partOfDay(s.time) - x);
+    move(snaps.indexOf(snaps.reduce((a, b) => (off(b) < off(a) ? b : a))));
+  };
+  let held = false;
+  track.onpointerdown = (e) => {
+    held = true;
+    track.setPointerCapture(e.pointerId);
+    follow(e);
+  };
+  track.onpointermove = (e) => held && follow(e);
+  track.onpointerup = () => {
+    held = false;
+    commit();
+  };
+  track.onpointercancel = () => {
+    held = false;
+    move(snaps.indexOf(snap));
+  };
+  track.onkeydown = (e) => {
+    const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    move(at + step);
+    commit();
+  };
+  move(at);
+}
 
 async function showBoard(token, time, title) {
+  if (time.length < 10) return showYear(token, time);
   const months = await getMonths();
-  // Any prefix of a time works: a month, a day, or nothing for the latest.
-  const wanted = (time || "").slice(0, 7);
-  const name = months.includes(wanted)
-    ? wanted
-    : months.filter((m) => m < wanted).pop() || (wanted ? months[0] : months[months.length - 1]);
+  const wanted = time.slice(0, 7);
+  const name = months.includes(wanted) ? wanted : months.filter((m) => m < wanted).pop() || months[0];
   const month = await getMonth(name);
   if (token !== view) return;
-  const upTo = month.snaps.filter((s) => !time || s.time.slice(0, time.length) <= time);
-  const snap = upTo[upTo.length - 1] || month.snaps[0];
-  const day = snap.time.slice(0, 10);
   const days = [...new Set(month.snaps.map((s) => s.time.slice(0, 10)))];
+  const day = days.filter((d) => d <= time.slice(0, 10)).pop() || days[0];
   const today = month.snaps.filter((s) => s.time.startsWith(day));
+  const snap =
+    time.length > 10 && time.startsWith(day)
+      ? today.filter((s) => s.time.slice(0, time.length) <= time).pop() || today[0]
+      : evening(today);
   const at = months.indexOf(name);
   const board = boardOf(month, snap);
   const reading = title && board.find((b) => b.title === title);
@@ -571,15 +704,13 @@ async function showBoard(token, time, title) {
   const place = board.indexOf(shown);
 
   // Going a day back from the first one of a month leads to the last one of the month before.
-  const dayBefore = days[days.indexOf(day) - 1] || months[at - 1] || "";
+  const dayBefore = days[days.indexOf(day) - 1] || (months[at - 1] ? `${months[at - 1]}-last` : "");
   const dayAfter = days[days.indexOf(day) + 1] || (months[at + 1] ? `${months[at + 1]}-first` : "");
   const missed =
-    time && time.length >= 10 && time.slice(0, 10) !== day
+    time.slice(0, 10) !== day
       ? `${dayText(time)}没有存档，这是离它最近的一天。`
       : "";
-  const perDay = (d) => month.snaps.filter((s) => s.time.startsWith(d)).length;
-  const blank = new Date(ms(`${name}-01`)).getUTCDay();
-  const dayCount = new Date(Date.UTC(+name.slice(0, 4), +name.slice(5), 0)).getUTCDate();
+  const turn = (step) => today[today.indexOf(snap) + step]?.time || "";
   const neighbour = (b, label) =>
     b ? `<a href="${esc(boardUrl(snap.time, b.title))}"><small>${label}</small>${esc(b.title)}</a>` : "";
 
@@ -590,21 +721,15 @@ async function showBoard(token, time, title) {
       <button data-go="${dayAfter}" aria-label="后一个有存档的日子" ${dayAfter ? "" : "disabled"}>›</button>
     </div>
     ${missed ? `<p class="gap dim" role="status">${missed}</p>` : ""}
-    <div class="times">${today
-      .map((s) => `<button data-go="${s.time}" aria-pressed="${s === snap}">${s.time.slice(11)}</button>`)
-      .join("")}</div>
-    <details class="dates" ${calendarOpen ? "open" : ""}><summary>换个日期</summary>
-      <div class="month">
-        <button data-go="${months[at - 1] || ""}" aria-label="前一个有存档的月份" ${at ? "" : "disabled"}>‹</button>
-        <strong>${monthText(name)}</strong>
-        <button data-go="${months[at + 1] || ""}" aria-label="后一个有存档的月份" ${months[at + 1] ? "" : "disabled"}>›</button>
+    <div class="pick"><a class="act" href="${boardUrl(name)}">${+day.slice(0, 4)}年全年日历</a>${dateForm}</div>
+    <div class="clock">
+      <button data-go="${turn(-1)}" aria-label="这天的上一次存档" ${turn(-1) ? "" : "disabled"}>‹</button>
+      <div class="track" role="slider" tabindex="0" aria-label="这天的 ${today.length} 次存档" aria-valuemin="0" aria-valuemax="${today.length - 1}">
+        ${today.map((s) => `<i style="left:${partOfDay(s.time)}%"></i>`).join("")}<b></b>
+        ${[0, 6, 12, 18, 24].map((h) => `<small style="left:${(100 * h) / 24}%">${h} 点</small>`).join("")}
       </div>
-      <div class="grid">${[..."日一二三四五六"].map((d) => `<span>${d}</span>`).join("")}${"<span></span>".repeat(blank)}${Array.from({ length: dayCount }, (_, i) => {
-        const d = `${name}-${String(i + 1).padStart(2, "0")}`;
-        const n = perDay(d);
-        return `<button data-go="${d}" aria-pressed="${d === day}" ${n ? "" : "disabled"}>${i + 1}<small>${n ? `${n} 次` : "没存"}</small></button>`;
-      }).join("")}</div>
-    </details>
+      <button data-go="${turn(1)}" aria-label="这天的下一次存档" ${turn(1) ? "" : "disabled"}>›</button>
+    </div>
     <div class="cols">
       <div class="list">${board
         .map((b) => row(month, snap, b, boardUrl(snap.time, b.title), b === shown))
@@ -617,13 +742,14 @@ async function showBoard(token, time, title) {
         <div class="turn">${neighbour(board[place - 1], "上一条")}${neighbour(board[place + 1], "下一条")}</div>
       </div>
     </div></div>`;
-  main.querySelector('.times [aria-pressed="true"]').scrollIntoView({ block: "nearest", inline: "center" });
-  main.querySelector(".dates").ontoggle = (e) => (calendarOpen = e.target.open);
+  useDateForm(day.slice(0, 4));
+  useClock(today, snap);
   main.querySelectorAll("[data-go]").forEach(
     (b) =>
       (b.onclick = async () => {
         let to = b.dataset.go;
-        if (to.endsWith("-first")) to = (await getMonth(to.slice(0, 7))).snaps[0].time.slice(0, 10);
+        const edge = to.match(/-(first|last)$/)?.[1];
+        if (edge) to = (await getMonth(to.slice(0, 7))).snaps.at(edge === "first" ? 0 : -1).time.slice(0, 10);
         go(boardUrl(to));
       })
   );
@@ -654,7 +780,9 @@ async function showBoard(token, time, title) {
 //  #/                         front page
 //  #/s/<words>                search
 //  #/t/2026-12/<title>        a topic
-//  #/d/2026-12-24T23:51       a board, any prefix of the time works
+//  #/d, #/d/2026, #/d/2026-12  the days of a year, with a month opened
+//  #/d/2026-12-24             a day, on the board of its evening
+//  #/d/2026-12-24T23:51       a board
 //  #/d/2026-12-24T23:51/<title>
 
 // The page is drawn anew on every step, so the browser cannot restore where the
@@ -689,7 +817,10 @@ async function route() {
   const wide = innerWidth > 760;
   // On a wide screen the board stays in place while its topics are read.
   const stay = wide && page === "d" && b && main.querySelector(".cols");
-  const y = stay ? scrollY : forward ? 0 : positions.get(hash) || 0;
+  // So does the page while another time of the same day is picked.
+  const sameDay = page === "d" && !b && a?.length > 10 && here?.startsWith(`#/d/${a.slice(0, 10)}`) && main.querySelector(".clock");
+  const onClock = document.activeElement?.matches(".track");
+  const y = stay || (sameDay && forward) ? scrollY : forward ? 0 : positions.get(hash) || 0;
   forward = false;
   here = null;
 
@@ -703,7 +834,10 @@ async function route() {
   try {
     if (page === "s" && word) await showSearch(token, word, /^\d{4}$/.test(b) ? b : "", y);
     else if (page === "t" && b) await showTopic(token, a, decode(b));
-    else if (page === "d") await showBoard(token, a, decode(b));
+    else if (page === "d") {
+      await showBoard(token, a || "", decode(b));
+      if (onClock && token === view) main.querySelector(".track")?.focus({ preventScroll: true });
+    }
     else {
       if (!main.childElementCount) main.innerHTML = '<p class="wrap note">正在读取最近的榜单…</p>';
       await showHome(token);
