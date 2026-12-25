@@ -249,33 +249,7 @@ const GROUPS = [
 ];
 let unfolded = false; // Stays so when coming back from a topic.
 
-/**
- * Who was in first place and for how long, each topic once, newest first. A board speaks
- * halfway to the next one. Where that is over two hours away nothing is known in between,
- * so it is not counted and is a row of its own.
- */
-function relay(boards, from) {
-  const runs = new Map();
-  const gaps = [];
-  const apart = (a, b) => (ms(b) - ms(a)) / 60e3;
-  if (apart(from, boards[0].time) > 120) gaps.push({ time: from, until: boards[0].time });
-  boards.forEach(({ time, title }, i) => {
-    const run = runs.get(title) || { title, time, length: 0, turns: 0 };
-    if (title) runs.set(title, run);
-    if (title !== boards[i - 1]?.title) run.turns++;
-    const next = boards[i + 1];
-    if (!next) return;
-    if (apart(time, next.time) > 120) return gaps.push({ time, until: next.time });
-    run.length += apart(time, next.time) / 2;
-    const after = runs.get(next.title) || { title: next.title, time: next.time, length: 0, turns: 0 };
-    if (next.title) runs.set(next.title, after);
-    after.length += apart(time, next.time) / 2;
-  });
-  const now = runs.get(boards[boards.length - 1].title);
-  // A gap comes right above the topic it follows.
-  const rows = [...runs.values(), ...gaps].sort((a, b) => (a.time === b.time ? !a.until - !b.until : a.time < b.time ? 1 : -1));
-  return { now, rows: rows.filter((r) => r !== now) };
-}
+const dayPart = (time) => ["凌晨", "上午", "下午", "晚上"][Math.floor(+time.slice(11, 13) / 6)];
 
 async function showHome(token) {
   const months = await getMonths();
@@ -288,35 +262,36 @@ async function showHome(token) {
   const { listed, firsts } = await getListed(around, around.flatMap((m) => m.snaps).filter((s) => s.time > from));
   if (token !== view) return;
   const board = new Set(boardOf(month, snap).map((b) => b.title));
-  const { now, rows } = relay(firsts, from);
-  const first = new Set(firsts.map((b) => b.title));
+  const now = firsts[firsts.length - 1].title;
+  const since = new Map(); // When a topic was first seen in first place.
+  for (const { time, title } of firsts) if (title && !since.has(title)) since.set(title, time);
+  // By part of the day, for a board every half hour does not tell the minute. Newest first.
+  const parts = new Map();
+  for (const [title, time] of [...since].reverse()) {
+    if (title === now) continue;
+    const part = `${time.slice(0, 10) === snap.time.slice(0, 10) ? "" : "昨天"}${dayPart(time)}`;
+    parts.set(part, [...(parts.get(part) || []), title]);
+  }
   const topics = [...listed]
     .map(([title, topic]) => ({ title, ...topic }))
-    .filter((t) => !first.has(t.title))
+    .filter((t) => !since.has(t.title))
     // What is still on the board comes first in its group.
     .sort((a, b) => board.has(b.title) - board.has(a.title) || a.best - b.best || b.times - a.times);
   const link = (t) => `<a ${board.has(t.title) ? "" : 'class="gone"'} href="${esc(topicUrl(t.month, t.title))}">${headline(t.title)}</a>`;
 
-  const hour = (time) => `${time.slice(0, 10) === snap.time.slice(0, 10) ? "" : "昨天 "}${time.slice(11)}`;
-  const spent = ({ turns, length }) =>
-    `${turns > 1 ? `分 ${turns} 次，共` : ""}${length < 20 ? "不到半小时" : length < 45 ? "约半小时" : `约 ${Math.round(length / 60)} 小时`}`;
-  const to = ({ title }) => esc(topicUrl(listed.get(title).month, title));
+  const to = (title) => esc(topicUrl(listed.get(title).month, title));
 
   // The day backwards by who was first, and then everything else, only by title.
   main.innerHTML = `<div class="wrap front">
+    ${now ? `<a class="lead" href="${to(now)}"><p class="dim">${dayText(snap.time)}${dayPart(snap.time)}　现在第一</p><h1>${headline(now)}</h1></a>` : ""}
     ${
-      now
-        ? `<a class="lead" href="${to(now)}"><p class="dim">${dayText(snap.time)} ${snap.time.slice(11)}　现在第一${now.length ? `，${spent(now)}` : ""}</p><h1>${headline(now.title)}</h1></a>`
+      parts.size
+        ? `<section class="relay"><h2>近一天上过第一</h2>${[...parts]
+            .map(([part, titles]) => `<h3>${part}</h3><div>${titles.map((t) => `<a href="${to(t)}">${headline(t)}</a>`).join("")}</div>`)
+            .join("")}</section>`
         : ""
     }
-    <section class="relay"><h2>近一天上过第一</h2>${rows
-      .map((r) =>
-        r.until
-          ? `<p class="dim">${hour(r.time)} 到 ${r.time.slice(0, 10) === r.until.slice(0, 10) ? r.until.slice(11) : hour(r.until).replace(/^\d/, "今天 $&")} 之间没有存到</p>`
-          : `<a href="${to(r)}"><i>${hour(r.time)}</i><b>${headline(r.title)}</b><small>${r.length ? spent(r) : "只存到一次"}</small></a>`
-      )
-      .join("")}</section>
-    <p class="about dim"><span>其他上过榜的 ${topics.length} 个话题，灰色的已经下榜。</span><a class="act" href="${boardUrl(snap.time)}">只看 ${snap.time.slice(11)} 的榜单</a></p>
+    <p class="about dim"><span>其他上过榜的 ${topics.length} 个话题，灰色的已经下榜。</span><a class="act" href="${boardUrl(snap.time)}">看最新榜单</a></p>
     ${GROUPS.map(([name, test, fold]) => {
       const its = topics.filter((t) => test(t.best));
       if (!its.length) return "";
