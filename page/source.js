@@ -189,26 +189,6 @@ export async function getListed({ snaps, topics }, day) {
   return [...listed.values()].sort((a, b) => b.heat - a.heat || byRank(a, b) || b.boards - a.boards);
 }
 
-/**
- * Every board of the days a topic was listed, half an hour apart, or null if
- * there is only the old format or it would be too much to download.
- */
-export async function getCourse(title, seen) {
-  if (seen.some((s) => !s.snap.repo)) return null;
-  const files = boardFiles(seen.map((s) => s.snap));
-  if (files.length > 5) return null;
-  const boards = (await Promise.all(files.map(getLines))).flat().filter((l) => l.hot);
-  const snaps = [];
-  const listed = [];
-  for (const { at, hot } of boards) {
-    const snap = { time: at.slice(0, 16) };
-    snaps.push(snap);
-    const entry = hot.find((t) => t.title === title && !t.ad);
-    if (entry) listed.push({ snap, rank: entry.pinned ? 0 : entry.rank });
-  }
-  return listed.length ? { snaps, seen: listed } : null;
-}
-
 /* ---------- posts ---------- */
 
 const count = (v) => (Number.isFinite(+v) ? +v : 0);

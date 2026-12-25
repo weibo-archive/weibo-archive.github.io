@@ -1,4 +1,4 @@
-import { getCourse, getDays, getListed, getMonth, getMonths, getPosts, getTitleFiles, getTitles, timeOf, weiboSearch } from "./source.js";
+import { getDays, getListed, getMonth, getMonths, getPosts, getTitleFiles, getTitles, timeOf, weiboSearch } from "./source.js";
 
 const main = document.getElementById("main");
 const searchBox = document.querySelector("#top input");
@@ -9,10 +9,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const ms = (time) => Date.parse(`${time.length > 10 ? time : `${time}T00:00`}Z`);
 const dayText = (t) => `${+t.slice(0, 4)}年${+t.slice(5, 7)}月${+t.slice(8, 10)}日`;
 const weekday = (t) => `星期${"日一二三四五六"[new Date(ms(t.slice(0, 10))).getUTCDay()]}`;
-const timeText = (t) => `${+t.slice(5, 7)}月${+t.slice(8, 10)}日 ${t.slice(11, 16)}`;
 const monthText = (m) => `${+m.slice(0, 4)}年${+m.slice(5)}月`;
 const big = (n) => (n >= 1e4 ? `${+(n / 1e4).toFixed(n >= 1e6 ? 0 : 1)}万` : n);
-const rankText = (r) => (r ? `第 ${r}` : "置顶");
 const shortDay = (t) => `${+t.slice(5, 7)}月${+t.slice(8, 10)}日`;
 const HOUR = 3600e3;
 const DAY = 24 * HOUR;
@@ -38,17 +36,37 @@ let view = 0;
 /* ---------- posts ---------- */
 
 const weight = (p) => p.likes + p.comments + p.reposts;
-const plain = (text) => text.replace(/#[^#\n]{1,60}#/g, "").replace(/\s+/g, " ").trim();
 
-/** Accounts often publish the very same text. It is shown once, under the most read one. */
-function group(posts) {
-  const groups = new Map();
-  for (const p of [...posts].sort((a, b) => weight(b) - weight(a))) {
-    const body = plain(p.text).slice(0, 80);
-    const key = body.length > 20 ? body : p.key;
-    if (!groups.has(key)) groups.set(key, p);
+/**
+ * The text of a post without what only repeats: the topic itself before or after it, a
+ * row of people called at the start, and the names
+ * of a video or link that is not here. Not a word is changed.
+ */
+function clean(text, title) {
+  const tag = `#${title}#`;
+  let rest = text.replace(/\n\s*\n/g, "\n").trim();
+  for (let before = ""; before !== rest; ) {
+    before = rest;
+    // Within a sentence the topic is one of its words.
+    if (rest.startsWith(tag) && !/^\s*[的是被在和与了也都将让把就，、：:]/.test(rest.slice(tag.length))) rest = rest.slice(tag.length).trim();
+    if (rest.endsWith(tag) && /(^|[\s#。！？!?…~～\]）)])$/.test(rest.slice(0, -tag.length))) rest = rest.slice(0, -tag.length).trim();
+    rest = rest.replace(/^(@[^\s@#：:，,。]+\s+){2,}/, "").replace(/(^|\s)([^\s#@，。！？]{1,30}的微博视频|网页链接)$/, "").trim();
   }
-  return [...groups.values()];
+  return rest;
+}
+
+/** Accounts often publish nearly the same text. Compared by pairs of letters. */
+function pairsOf(text) {
+  const letters = text.replace(/#[^#\n]{1,60}#|@\S+|\[[^\]\s]{1,8}\]/g, "").replace(/[^\p{L}\p{N}]/gu, "").slice(0, 200);
+  return new Set(Array.from({ length: Math.max(0, letters.length - 1) }, (_, i) => letters.slice(i, i + 2)));
+}
+function alike(a, b) {
+  if (Math.min(a.size, b.size) < 8) return a.size === b.size && [...a].every((pair) => b.has(pair));
+  let both = 0;
+  for (const pair of a) if (b.has(pair)) both++;
+  const [small, large] = [a.size, b.size].sort((x, y) => x - y);
+  // A short post may only take up a sentence of a long one.
+  return both / small > (small * 2 > large ? 0.8 : 0.95);
 }
 
 const textHtml = (text) =>
@@ -57,65 +75,78 @@ const textHtml = (text) =>
     .map((part, i) => (i % 2 ? `<span class="tag">${esc(part)}</span>` : esc(part)))
     .join("");
 
-function postHtml(p, open) {
-  const long = !open.has(p.key) && (p.text.length > 200 || p.text.split("\n").length > 7);
+const replyHtml = (c) => `<li>${c.user === "博主" ? "博主：" : ""}${esc(c.text)}</li>`;
+
+function postHtml(p) {
+  // A few words often speak of a picture that is not here.
+  const seen = p.body.length < 20 && (p.video ? "有视频" : p.pics ? "有图" : "");
   const facts = [
-    shortDay(p.time),
-    p.likes && `赞 ${big(p.likes)}`,
-    p.comments && `评论 ${big(p.comments)}`,
-    p.pics && "有图",
-    p.video && "有视频",
-    p.ad && "推广",
+    p.likes && `<span>赞 ${big(p.likes)}</span>`,
+    seen && `<span>${seen}</span>`,
+    p.link && `<a href="${esc(p.link)}" target="_blank" rel="noreferrer">原微博</a>`,
+    p.replies.length > 1 && `<button data-replies>更多评论</button>`,
   ].filter(Boolean);
-  return `<article class="post" data-key="${esc(p.key)}">
+  return `<article class="post">
     <b>${esc(p.user)}</b>
-    <p class="text ${long ? "cut" : ""}">${textHtml(p.text.replace(/\n\s*\n/g, "\n"))}</p>
-    ${long ? '<button class="act" data-expand>展开全文</button>' : ""}
-    ${p.truncated && p.link ? `<a class="act full" href="${esc(p.link)}" target="_blank" rel="noreferrer">只存到开头，去微博看全文</a>` : ""}
-    ${p.quote ? `<blockquote><b>${esc(p.quote.user)}</b>：${esc(p.quote.text)}</blockquote>` : ""}
-    <p class="dim">${facts.join("　")}${
-      p.link ? `　<a href="${esc(p.link)}" target="_blank" rel="noreferrer">原微博</a>` : ""
-    }</p>
-    ${repliesHtml(p.replies)}
+    ${p.body ? `<p class="text cut">${textHtml(p.body)}</p>` : ""}
+    ${p.quote ? `<blockquote class="cut">${esc(p.quote.user)}：${esc(p.quote.text)}</blockquote>` : ""}
+    ${p.replies.length ? `<ul class="replies">${replyHtml(p.replies[0])}</ul>` : ""}
+    ${facts.length ? `<p class="facts">${facts.join("")}</p>` : ""}
   </article>`;
 }
 
-function repliesHtml(replies) {
-  if (!replies.length) return "";
-  const rest = replies.length - 2;
-  return `<ul class="replies">${replies
-    .map(
-      (c, i) =>
-        `<li ${i < 2 ? "" : "hidden"}>${c.user ? `${esc(c.user)}：` : ""}${esc(c.text)}${c.likes ? ` <span class="dim">赞 ${big(c.likes)}</span>` : ""}</li>`
-    )
-    .join("")}${rest > 0 ? `<li><button class="act" data-replies>还有 ${rest} 条热评</button></li>` : ""}</ul>`;
-}
-
-/** Shows posts in a box, the most read first. Returns a function that shows a new set of them. */
-function feed(list) {
-  const open = new Set(); // Posts the reader expanded, they stay so when more are loaded.
+/** Adds posts below those already in the list, and never changes what is there. */
+function feed(list, title) {
+  const shown = [];
+  const more = new WeakMap(); // The other comments of an article.
+  const unfold = (target) => {
+    const text = target.closest(".long");
+    if (!text) return;
+    text.classList.remove("cut", "long");
+    text.removeAttribute("tabindex");
+    text.removeAttribute("title");
+  };
+  list.onkeydown = (e) => e.key === "Enter" && unfold(e.target);
   list.onclick = ({ target }) => {
-    if (target.matches("[data-expand]")) {
-      open.add(target.closest(".post").dataset.key);
-      target.previousElementSibling.classList.remove("cut");
+    unfold(target);
+    if (target.matches("[data-replies]")) {
+      const article = target.closest(".post");
+      article.querySelector(".replies").insertAdjacentHTML("beforeend", more.get(article));
       target.remove();
-    } else if (target.matches("[data-replies]")) {
-      target.closest("ul").querySelectorAll("[hidden]").forEach((li) => (li.hidden = false));
-      target.parentElement.remove();
     }
   };
-  return (posts) => {
-    const all = group(posts);
-    // Most real-time results have no reaction at all. They are kept, out of the way.
-    let quiet = all.filter((p) => weight(p) < 10);
-    if (all.length - quiet.length < 3 || quiet.length < 3) quiet = [];
-    const wasOpen = list.querySelector(".quiet")?.open;
-    const html = (some) => some.map((p) => postHtml(p, open)).join("");
-    list.innerHTML =
-      html(all.filter((p) => !quiet.includes(p))) +
-      (quiet.length
-        ? `<details class="quiet" ${wasOpen ? "open" : ""}><summary>还有 ${quiet.length} 条没什么人看的微博</summary>${html(quiet)}</details>`
-        : "");
+  /** Shows up to `count` more of these posts, the most read first. Returns how many are left. */
+  return (posts, count) => {
+    const fresh = [];
+    const known = new Set(shown.map((p) => p.key));
+    const waiting = posts
+      .filter((p) => !known.has(p.key))
+      .map((p) => {
+        const body = clean(p.text, title);
+        const replies = p.replies.filter((c) => clean(c.text, title)).sort((a, b) => b.likes - a.likes);
+        return { ...p, body, replies: replies[0]?.likes ? replies : [], pairs: pairsOf(body) };
+      })
+      // Those with nothing to read, and those someone paid for, come last.
+      .sort((a, b) => !a.body - !b.body || !!a.ad - !!b.ad || weight(b) - weight(a));
+    let left = 0;
+    for (const p of waiting) {
+      if ([...shown, ...fresh].some((other) => alike(p.pairs, other.pairs))) continue;
+      if (fresh.length < count) fresh.push(p);
+      else left++;
+    }
+    for (const p of fresh) {
+      list.insertAdjacentHTML("beforeend", postHtml(p));
+      const article = list.lastElementChild;
+      more.set(article, p.replies.slice(1).map(replyHtml).join(""));
+      for (const el of article.querySelectorAll(".cut")) {
+        if (el.scrollHeight <= el.clientHeight + 2) continue;
+        el.classList.add("long");
+        el.tabIndex = 0;
+        el.title = "展开全文";
+      }
+    }
+    shown.push(...fresh);
+    return left;
   };
 }
 
@@ -159,7 +190,7 @@ const daysOf = (month) => [...new Set(month.snaps.map((s) => s.time.slice(0, 10)
 function dayTitle(day) {
   const today = timeOf(Date.now()).slice(0, 10);
   const name = ["今天", "昨天", "前天"][(ms(today) - ms(day)) / DAY] || "";
-  const more = name ? shortDay(day) : day.slice(0, 4) === today.slice(0, 4) ? "" : `${day.slice(0, 4)}年`;
+  const more = name ? shortDay(day) : thisYear(day) ? "" : `${day.slice(0, 4)}年`;
   return `${name || shortDay(day)}${more ? ` <span>${more}</span>` : ""}`;
 }
 
@@ -391,123 +422,99 @@ async function showSearch(token, query, year, y) {
 /* ---------- one topic ---------- */
 
 const SNAPS_PER_LOAD = 3;
-
-/** When a topic was listed and how high it got. Not for how long: too much is not stored to know. */
-function lede(seen, around) {
-  const [first, last] = [seen[0].snap.time, seen[seen.length - 1].snap.time];
-  const day = first.slice(0, 4) === last.slice(0, 4) ? shortDay : dayText;
-  const when = around
-    ? `${monthText(around)}前后`
-    : `${dayText(first)}${first.slice(0, 10) === last.slice(0, 10) ? "" : `到${day(last)}`}`;
-  return `${when}，${bestText(higher(seen).rank)}`;
-}
+const POSTS_AT_FIRST = 5;
+const POSTS_PER_LOAD = 10;
 
 /** The best entry. Pinned ones have no rank and come last. */
 const higher = (seen) => seen.reduce((a, b) => ((b.rank || 99) < (a.rank || 99) ? b : a));
+const thisYear = (day) => day.slice(0, 4) === timeOf(Date.now()).slice(0, 4);
 
-/** Months around the one in the address, while the topic goes on, but not for years. */
+/** Other days of the topic, also in the months around while it goes on, but not for years. */
 const MONTHS_AROUND = 3;
-async function monthsWith(title, all, at) {
-  const load = (i) => (all[i] ? getMonth(all[i]) : null);
-  const found = await Promise.all([load(at - 1), load(at), load(at + 1)]);
-  for (let i = 2; i <= MONTHS_AROUND && found[0]?.topics.has(title); i++) found.unshift(await load(at - i));
-  for (let i = 2; i <= MONTHS_AROUND && found[found.length - 1]?.topics.has(title); i++) found.push(await load(at + i));
-  const near = found.filter(Boolean);
-  const goesOn = (month, edge) => all.indexOf(month.month) !== edge && month.topics.has(title);
-  return { near, cut: near.length > 3 && (goesOn(near[0], 0) || goesOn(near[near.length - 1], all.length - 1)) };
+async function otherDays(title, month, day) {
+  const all = await getMonths();
+  const at = all.indexOf(month);
+  const found = [await getMonth(month)];
+  for (const step of [-1, 1])
+    for (let i = 1; i <= MONTHS_AROUND && all[at + i * step]; i++) {
+      const near = await getMonth(all[at + i * step]);
+      if (!near.topics.has(title)) break;
+      found[step < 0 ? "unshift" : "push"](near);
+    }
+  const days = new Set(found.flatMap((m) => m.topics.get(title) || []).map((s) => s.snap.time.slice(0, 10)));
+  return [...days].filter((d) => d !== day).reverse();
 }
 
+/** A topic on one day. The address has the day, or only the month and then its best day is taken. */
 async function showTopic(token, date, title) {
   document.title = `${title} - 微博热搜存档`;
-  main.innerHTML = `<div class="wrap"><div class="story"><h1>${headline(title)}</h1><p class="note">正在读取…</p></div></div>`;
-  const all = await getMonths();
-  const monthName = date.slice(0, 7);
-  const at = all.indexOf(monthName);
-  if (at < 0) throw problem("没有这个月份的存档。");
-  const { near, cut } = await monthsWith(title, all, at);
+  const search = `<a class="act" href="${esc(weiboSearch(title))}" target="_blank" rel="noreferrer">去微博搜索</a>`;
+  main.innerHTML = `<div class="wrap"><div class="topic"><h1>${headline(title)}</h1><p class="note">正在读取…</p></div></div>`;
+  const name = date.slice(0, 7);
+  if (!(await getMonths()).includes(name)) throw problem("没有这个月份的存档。");
+  const month = await getMonth(name);
   if (token !== view) return;
-  const seen = near.flatMap((m) => m.topics.get(title) || []);
-  if (!seen.length) {
-    main.querySelector(".note").innerHTML = `${monthText(monthName)}前后没有存到这个话题。<a class="act" href="#/s/${encodeURIComponent(title)}">在所有月份里找</a>`;
+  const seen = month.topics.get(title);
+  if (!seen) {
+    main.querySelector(".note").innerHTML = `${monthText(name)}没有存到这个话题。<a class="act" href="#/s/${encodeURIComponent(title)}">在所有月份里找</a>`;
     return;
   }
-  // The posts of the day the reader came from are the first to be shown.
-  const its = seen.filter((s) => s.snap.time.startsWith(date));
-  const best = higher(its.length ? its : seen).snap.time.slice(0, 10);
+  const ofDay = seen.filter((s) => s.snap.time.startsWith(date));
+  const day = higher(ofDay.length ? ofDay : seen).snap.time.slice(0, 10);
+  const its = seen.filter((s) => s.snap.time.startsWith(day));
 
-  main.innerHTML = `<div class="wrap">
-    <div class="story">
-      <h1>${headline(title)}</h1>
-      <p class="lede">${lede(seen, cut && monthName)}</p>
-      <div class="links">
-        <a class="act" href="${dayUrl(best)}">那天的热搜</a>
-        <a class="act" href="${esc(weiboSearch(title))}" target="_blank" rel="noreferrer">去微博搜索</a>
-      </div>
-    </div>
-    <section class="feed"><h2>当时的微博</h2><div class="posts"></div><div id="next"></div></section>
-    <details class="course" hidden><summary class="more"></summary><div></div></details>
-  </div>`;
-  showCourse(near.flatMap((m) => m.snaps), seen, title);
-  // Finer steps, where they were kept. The page is complete without.
-  getCourse(title, seen)
-    .then((fine) => {
-      if (!fine || token !== view) return;
-      main.querySelector(".lede").textContent = lede(fine.seen, cut && monthName);
-      showCourse(fine.snaps, fine.seen, title);
+  main.innerHTML = `<div class="wrap"><div class="topic">
+    <h1>${headline(title)}</h1>
+    <p class="dim"><a href="${dayUrl(day)}">${thisYear(day) ? shortDay(day) : dayText(day)}</a>，<span id="best">${bestText(higher(its).rank)}</span></p>
+    <div class="posts"></div><div id="next"></div>
+    <details class="days" hidden><summary class="act">其他上过热搜的日子</summary><p></p></details>
+    <p>${search}</p>
+  </div></div>`;
+  // The boards of the new crawler are closer together than the index has them.
+  getListed(month, day)
+    .then((topics) => {
+      const { best } = topics.find((t) => t.title === title);
+      if (token === view && best < Infinity) document.getElementById("best").textContent = bestText(best);
+    })
+    .catch(() => {});
+  otherDays(title, name, day)
+    .then((days) => {
+      if (token !== view || !days.length) return;
+      const box = main.querySelector(".days");
+      box.lastElementChild.innerHTML = days.map((d) => `<a href="${esc(topicUrl(d, title))}">${thisYear(d) ? shortDay(d) : dayText(d)}</a>`).join("");
+      box.hidden = false;
     })
     .catch(() => {});
   await showPosts(token, title, its, seen);
 }
 
-/** How the rank changed: a line for a day or two, and beyond that a list of days. */
-function showCourse(snaps, seen, title) {
-  const box = main.querySelector(".course");
-  const [name, body] = box.children;
-  const [first, last] = [seen[0].snap, seen[seen.length - 1].snap];
-  if (ms(last.time) - ms(first.time) <= 48 * HOUR) {
-    if (seen.length < 3) return;
-    name.textContent = "排名变化";
-    body.innerHTML = '<svg class="chart" role="img" aria-label="排名随时间变化"></svg>';
-    chart(body.firstElementChild, snaps.slice(snaps.indexOf(first), snaps.indexOf(last) + 1), seen);
-  } else {
-    const days = new Map();
-    for (const s of seen) {
-      const day = s.snap.time.slice(0, 10);
-      days.set(day, [...(days.get(day) || []), s]);
-    }
-    name.textContent = "上过热搜的日子";
-    body.innerHTML = [...days]
-      .map(([day, its]) => `<a class="hit" href="${esc(topicUrl(day, title))}"><span class="name">${dayText(day)}</span><span class="dim">${bestText(higher(its).rank)}</span></a>`)
-      .join("");
-  }
-  box.hidden = false;
-}
-
-/** The posts of a topic, those of `its` boards first, and then of all others it was seen on. */
+/** The posts of a topic, from `its` boards. Only if they have none, from all others it was `seen` on. */
 async function showPosts(token, title, its, seen) {
   // The best, last and first boards come first, then the ones between.
   // The new crawler reads a topic about every 4 hours, so boards close by share their posts.
   const queue = [];
-  const add = (some) => {
-    if (!some.length) return;
+  const plan = (some) => {
     for (const { snap } of new Set([higher(some), some[some.length - 1], some[0], ...some])) {
       const close = snap.repo && queue.length > 2 && queue.some((q) => q.repo && Math.abs(ms(q.time) - ms(snap.time)) < 2 * HOUR);
       if (!close && !queue.includes(snap)) queue.push(snap);
     }
   };
-  add(its);
-  const ofDay = queue.length;
-  add(seen);
+  plan(its);
   const posts = new Map();
   let read = 0;
-  const show = feed(main.querySelector(".posts"));
+  const show = feed(main.querySelector(".posts"), title);
   const next = document.getElementById("next");
 
-  const load = async () => {
+  const load = async (count) => {
     next.innerHTML = '<p class="note">正在读取微博…</p>';
-    do {
-      const end = read + SNAPS_PER_LOAD;
-      const batch = queue.slice(read, read < ofDay ? Math.min(end, ofDay) : end);
+    let left = 0;
+    const before = main.querySelectorAll(".post").length;
+    const added = () => main.querySelectorAll(".post").length - before;
+    if (posts.size) left = show([...posts.values()], count);
+    while (added() < count && !left) {
+      if (read === queue.length && !posts.size && queue.length < 12) plan(seen);
+      if (read === queue.length) break;
+      const batch = queue.slice(read, read + SNAPS_PER_LOAD);
       const lists = await Promise.all(batch.map((snap) => getPosts(snap, title)));
       if (token !== view) return;
       read += batch.length;
@@ -518,81 +525,21 @@ async function showPosts(token, title, its, seen) {
           if (!known || known.from < snap.time) posts.set(p.key, { ...p, from: snap.time });
         })
       );
-    } while (!posts.size && read < queue.length && read < 4 * SNAPS_PER_LOAD);
-    show([...posts.values()]);
+      left = show([...posts.values()], count - added());
+    }
     next.innerHTML = "";
-    if (read < queue.length) {
-      next.innerHTML = '<button class="more">再看一些微博</button>';
-      next.firstElementChild.onclick = attempt;
+    if (left || read < queue.length) {
+      next.innerHTML = '<button class="more">看更多</button>';
+      next.firstElementChild.onclick = () => attempt(POSTS_PER_LOAD);
     } else if (!posts.size) next.innerHTML = '<p class="note">这个话题没有存到微博。</p>';
   };
-  const attempt = () =>
-    load().catch((e) => {
+  const attempt = (count) =>
+    load(count).catch((e) => {
       if (token !== view) return;
       next.innerHTML = failed(e);
-      next.querySelector("[data-again]").onclick = attempt;
+      next.querySelector("[data-again]").onclick = () => attempt(count);
     });
-  await attempt();
-}
-
-/* ---------- the line of ranks ---------- */
-
-/** The line and the area under it. Both break where the topic was off the board. */
-function coursePath(snaps, ranks, x, y, floor) {
-  const parts = [];
-  let part = null;
-  for (const snap of snaps) {
-    const rank = ranks.get(snap);
-    if (rank === undefined) part = null;
-    else {
-      if (!part) parts.push((part = []));
-      part.push([x(snap.time).toFixed(1), y(rank).toFixed(1)]);
-    }
-  }
-  const line = (points) => `M${points.map((p) => p.join(" ")).join("L")}`;
-  return `<path class="area" d="${parts.map((p) => `${line(p)}L${p[p.length - 1][0]} ${floor}L${p[0][0]} ${floor}Z`).join("")}"/>
-    <path class="line" d="${parts.map((p) => line(p) + (p.length < 2 ? "h0.01" : "")).join("")}"/>`;
-}
-
-const watching = new WeakMap();
-function chart(svg, span, seen) {
-  watching.get(svg)?.disconnect();
-  const from = ms(span[0].time);
-  const to = ms(span[span.length - 1].time);
-  const length = Math.max(1, to - from);
-  const lowest = Math.max(50, ...seen.map((s) => s.rank));
-  const ranks = new Map(seen.map((s) => [s.snap, s.rank]));
-  const best = seen.reduce((a, b) => (b.rank < a.rank ? b : a));
-  const draw = () => {
-    const W = svg.clientWidth, H = 210, L = 30, R = 12, T = 26, B = 24;
-    if (!W) return;
-    const x = (time) => L + ((W - L - R) * (time - from)) / length;
-    const y = (rank) => T + ((H - T - B) * rank) / lowest;
-    let out = "";
-    for (const r of [1, 25, 50])
-      out += `<line x1="${L}" x2="${W - R}" y1="${y(r)}" y2="${y(r)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(r) + 4}" text-anchor="end">${r}</text>`;
-    // Midnights, as many as fit, or else both ends.
-    const days = [];
-    for (let t = Math.ceil(from / 864e5) * 864e5; t <= to; t += 864e5) days.push(t);
-    const every = Math.ceil(days.length / Math.max(1, Math.floor(W / 80)));
-    days.forEach((t, i) => {
-      if (i % every) return;
-      const d = new Date(t);
-      out += `<line x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}" stroke="var(--line)" stroke-dasharray="2 3"/><text x="${x(t)}" y="${H - 5}" text-anchor="${x(t) > W - 50 ? "end" : x(t) < L + 30 ? "start" : "middle"}">${d.getUTCMonth() + 1}月${d.getUTCDate()}日</text>`;
-    });
-    if (!days.length)
-      out += `<text x="${L}" y="${H - 5}">${span[0].time.slice(11)}</text><text x="${W - R}" y="${H - 5}" text-anchor="end">${span[span.length - 1].time.slice(11)}</text>`;
-    out += coursePath(span, ranks, (t) => x(ms(t)), y, H - B);
-    for (const { snap, rank } of seen)
-      out += `<circle cx="${x(ms(snap.time))}" cy="${y(rank)}" r="${snap === best.snap ? 5 : seen.length > 60 ? 0 : 2}"><title>${timeText(snap.time)}，${rankText(rank)}</title></circle>`;
-    const bx = x(ms(best.snap.time));
-    out += `<text class="peak" x="${bx}" y="${y(best.rank) - 10}" text-anchor="${bx > W - 60 ? "end" : bx < 60 ? "start" : "middle"}">${rankText(best.rank)}</text>`;
-    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-    svg.innerHTML = out;
-  };
-  const observer = new ResizeObserver(draw);
-  observer.observe(svg);
-  watching.set(svg, observer);
+  await attempt(POSTS_AT_FIRST);
 }
 
 /* ---------- a year of days ---------- */

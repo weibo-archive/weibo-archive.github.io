@@ -49,7 +49,7 @@ footer { margin-top: 56px; padding-block: 14px 40px; font-size: 13px; color: var
 
 /* Headings */
 section { padding-top: 32px; }
-.front a, .story h1 { word-break: keep-all; overflow-wrap: anywhere; }
+.front a, .topic h1 { word-break: keep-all; overflow-wrap: anywhere; }
 h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; font-size: 23px; font-weight: 900; line-height: 1.5; padding: 8px 0; border-top: 4px solid var(--ink); border-bottom: 1px solid var(--line); }
 h2 .dim { font-weight: 400; }
 .dateline { text-align: center; text-wrap: balance; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
@@ -86,37 +86,29 @@ h2 .dim { font-weight: 400; }
 .hit .name { font-size: 18px; }
 mark { background: none; color: var(--red); font-weight: 900; }
 
-/* Topic story */
-.story { padding-top: 28px; }
-.story h1 { font-size: clamp(30px, 5.4vw, 50px); font-weight: 900; line-height: 1.3; text-wrap: balance; text-align: center; overflow-wrap: anywhere; }
-.story .lede { max-width: 38em; margin: 16px auto 0; text-align: center; text-wrap: balance; }
-.story .lede b { font-weight: 900; }
-.story .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 28px; margin-top: 6px; }
-.story .links > * { display: inline-flex; align-items: center; }
-svg { display: block; overflow: visible; }
-.chart { width: 100%; height: 210px; margin-top: 18px; }
-svg .area { fill: var(--red); opacity: 0.13; }
-svg .line { fill: none; stroke: var(--red); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-svg circle { fill: var(--red); }
-svg text { font-size: 12px; fill: var(--dim); }
-svg .peak { fill: var(--red); font-size: 16px; font-weight: 900; }
-.course > div { padding-top: 8px; }
-.course .hit { grid-template-columns: minmax(0, 1fr) auto; }
-.course .hit .name { font-size: 17px; }
-.feed, .course { max-width: 44rem; margin-inline: auto; }
-
-/* Posts */
-.post { padding: 20px 0; border-bottom: 1px solid var(--line); }
+/* A topic */
+.topic { max-width: 40rem; margin-inline: auto; padding-top: 22px; }
+.topic h1 { font-size: clamp(22px, 3.4vw, 30px); font-weight: 900; line-height: 1.4; }
+.topic > p > .act { display: inline-flex; align-items: center; }
+.days { margin-top: 14px; }
+.days summary { width: fit-content; padding: 9px 0; cursor: pointer; list-style: none; }
+.days summary::-webkit-details-marker { display: none; }
+.days p { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5em, 1fr)); }
+.days a { padding: 6px 0; text-decoration: none; }
+.days a:hover { text-decoration: underline; }
+.post { padding: 18px 0; border-bottom: 1px solid var(--line); }
 .post > b { font-weight: 900; }
-.post .text { margin: 4px 0 6px; overflow-wrap: anywhere; white-space: pre-line; }
-.post .text.cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
-.post .full { display: inline-block; padding: 8px 0; }
+.post .text { overflow-wrap: anywhere; white-space: pre-line; }
+.post .cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.post blockquote.cut { -webkit-line-clamp: 2; }
+.post .long { cursor: pointer; }
 .post .tag { color: var(--dim); }
-.post blockquote { margin: 0 0 8px; padding-inline-start: 16px; border-inline-start: 1px solid var(--line); font-size: 15px; }
-.replies { list-style: none; margin-top: 10px; padding: 0 0 0 16px; border-inline-start: 1px solid var(--line); font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; }
-.replies li + li { margin-top: 4px; }
-.quiet summary { cursor: pointer; min-height: 48px; padding: 12px 0; font-size: 15px; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
-summary.more::-webkit-details-marker { display: none; }
+.post blockquote, .replies { margin: 6px 0 0; padding: 0 0 0 14px; border-inline-start: 1px solid var(--line); color: var(--dim); font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; }
+.replies { list-style: none; }
+.facts { display: flex; gap: 20px; margin-top: 4px; font-size: 14px; color: var(--dim); }
+.facts button { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+
+/* Long lists */
 .more { display: block; width: 100%; min-height: 50px; line-height: 50px; cursor: pointer; margin-top: 20px; border-block: 1px solid var(--ink); text-align: center; }
 
 /* Days */
