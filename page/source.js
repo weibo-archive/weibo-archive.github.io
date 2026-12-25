@@ -3,7 +3,7 @@
 
 const RAW = "https://raw.githubusercontent.com";
 const INDEX = `${RAW}/weibo-archive/weibo-archive.github.io/index`; // derived, see index_builder/
-const OLD = `${RAW}/yetanothercheer/Archive/main`; // whole snapshots, 2021 to 2026
+const OLD = `${RAW}/weibo-archive/data-2021-2026/main`; // whole snapshots, 2021 to 2026
 const NEW = (repo) => `${RAW}/weibo-archive/${repo}/main`; // data-2027 and later
 
 const cache = new Map();

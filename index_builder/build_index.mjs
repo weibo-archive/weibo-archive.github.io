@@ -16,7 +16,7 @@
 // "rank" is the position on the board, 0 being a pinned entry. Months are in
 // Beijing time. A snapshot id is one of:
 //
-//   2026.12.wb.beta/<time>.json       a file in yetanothercheer/Archive
+//   2026.12.wb.beta/<time>.json       a file in weibo-archive/data-2021-2026
 //   data-2027/2027-01-01T09:20        a line of boards/2027-01-01.jsonl in weibo-archive/data-2027
 //
 // The new crawler takes a board every 10 minutes, which would make the index too
@@ -25,7 +25,8 @@
 //
 //   node build_index.mjs <index folder> <repo> ... [--month=2027-01 ...]
 //
-// Repos are urls or paths. One whose name starts with "data-" has the new format.
+// Repos are urls or paths. One named after a single year, like
+// data-2027, has the new format. data-2021-2026 has the files of the old crawler.
 // What the index folder already has is not read again. Months are handled one at a
 // time to keep the disk usage small.
 import { execFileSync } from 'node:child_process';
@@ -171,7 +172,7 @@ for (const repo of repos) {
     const dir = clone(repo);
     const names = git(dir, ['ls-tree', '-r', '-z', '--name-only', 'HEAD']).split('\0');
     rmSync(dir, { recursive: true });
-    const source = name.startsWith('data-') ? newData(repo, names, name) : oldArchive(repo, names);
+    const source = /^data-\d{4}$/.test(name) ? newData(repo, names, name) : oldArchive(repo, names);
 
     // Newest first, that is what people look for while the first run is going on.
     for (const month of [...source.months].sort().reverse()) {
