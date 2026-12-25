@@ -489,14 +489,25 @@ function lede(seen, snaps, heat) {
     }`;
 }
 
+/** Months around the one in the address, while the topic goes on, but not for years. */
+const MONTHS_AROUND = 3;
+async function monthsWith(title, all, at) {
+  const load = (i) => (all[i] ? getMonth(all[i]) : null);
+  const found = await Promise.all([load(at - 1), load(at), load(at + 1)]);
+  for (let i = 2; i <= MONTHS_AROUND && found[0]?.topics.has(title); i++) found.unshift(await load(at - i));
+  for (let i = 2; i <= MONTHS_AROUND && found[found.length - 1]?.topics.has(title); i++) found.push(await load(at + i));
+  const near = found.filter(Boolean);
+  const goesOn = (month, edge) => all.indexOf(month.month) !== edge && month.topics.has(title);
+  return { near, cut: near.length > 3 && (goesOn(near[0], 0) || goesOn(near[near.length - 1], all.length - 1)) };
+}
+
 async function showTopic(token, monthName, title) {
   document.title = `${title} - 微博热搜存档`;
   main.innerHTML = `<div class="wrap"><div class="story"><h1>${headline(title)}</h1><p class="note">正在查它的上榜经过…</p></div></div>`;
-  // A topic can run over the end of a month.
   const all = await getMonths();
   const at = all.indexOf(monthName);
   if (at < 0) throw problem("没有这个月份的存档。");
-  const near = await Promise.all([at - 1, at, at + 1].filter((i) => all[i]).map((i) => getMonth(all[i])));
+  const { near, cut } = await monthsWith(title, all, at);
   if (token !== view) return;
   const seen = near.flatMap((m) => m.topics.get(title) || []);
   const elsewhere = `<a class="act" href="#/s/${encodeURIComponent(title)}">在所有月份里找</a>`;
@@ -505,84 +516,263 @@ async function showTopic(token, monthName, title) {
     return;
   }
   const higher = (a, b) => (b.rank < a.rank ? b : a);
-  const best = seen.reduce(higher);
   const onBoard = seen.filter((s) => !s.later);
   const between = (snaps, seen) =>
     snaps.slice(snaps.indexOf(seen[0].snap), snaps.indexOf(seen[seen.length - 1].snap) + 1);
-  const span = between(near.flatMap((m) => m.snaps), seen);
+  const snaps = near.flatMap((m) => m.snaps);
 
   main.innerHTML = `<div class="wrap">
     <div class="story">
       <h1>${headline(title)}</h1>
-      <p class="lede">${lede(seen, span)}</p>
+      <p class="lede"></p>
       <div class="links">
         ${onBoard.length ? `<a class="act" href="${esc(boardUrl(onBoard.reduce(higher).snap.time, title))}">当时的榜单</a>` : ""}
         <a class="act" href="${esc(weiboSearch(title))}" target="_blank" rel="noreferrer">去微博搜索</a>
         ${elsewhere}
       </div>
-      <svg class="chart" role="img" aria-label="排名随时间变化" hidden></svg>
+      <div class="course"></div>
     </div>
-    <section class="feed">${feedHtml("当时的微博")}<div id="next"></div></section>
+    <section class="feed"></section>
   </div>`;
-  const svg = main.querySelector("svg");
+  const text = main.querySelector(".lede");
+  const course = main.querySelector(".course");
+  const showPosts = topicPosts(token, title, main.querySelector(".feed"));
+
+  // A line is clear for a day or two. Beyond that, every day gets its own row.
   const showCourse = (snaps, seen) => {
-    if (seen.length < 3) return; // The text says it all.
-    svg.removeAttribute("hidden");
-    chart(svg, snaps, seen);
+    const heat = Math.max(...seen.map((s) => s.heat || 0));
+    const span = between(snaps, seen);
+    if (ms(seen[seen.length - 1].snap.time) - ms(seen[0].snap.time) <= 48 * HOUR) {
+      text.innerHTML = lede(seen, span, heat);
+      if (seen.length < 3) return; // The text says it all.
+      course.innerHTML = '<svg class="chart" role="img" aria-label="排名随时间变化"></svg>';
+      chart(course.firstElementChild, span, seen);
+    } else {
+      const days = daysOf(snaps, seen);
+      text.innerHTML = `${daysLede(days, seen, snaps, heat)}${
+        cut ? `<span class="dim">这里只算了${monthText(monthName)}和前后 ${MONTHS_AROUND} 个月，再早或再晚的没有算进来。</span>` : ""
+      }`;
+      dayRows(course, days, snaps, monthName, (day) => {
+        // Tall enough to be scrolled to before the posts are there.
+        const section = main.querySelector(".feed");
+        section.style.minHeight = "100vh";
+        showPosts(seenOn(day), day);
+        section.scrollIntoView();
+      });
+    }
   };
-  showCourse(span, seen);
+  const seenOn = (day) => seen.filter((s) => s.snap.time.startsWith(day));
+  showCourse(snaps, seen);
   // Finer steps and the heat, where they were kept. The page is complete without.
   getCourse(title, seen)
     .then((fine) => {
-      if (!fine || token !== view) return;
-      const snaps = between(fine.snaps, fine.seen);
-      showCourse(snaps, fine.seen);
-      main.querySelector(".lede").innerHTML = lede(fine.seen, snaps, Math.max(...fine.seen.map((s) => s.heat || 0)));
+      if (fine && token === view) showCourse(fine.snaps, fine.seen);
     })
     .catch(() => {});
+  await showPosts(seen);
+}
 
-  // The best, last and first snapshots come first, then the ones between.
-  // The new crawler reads a topic about every 4 hours, so boards close by share their posts.
-  const queue = [];
-  for (const { snap } of new Set([best, seen[seen.length - 1], seen[0], ...seen])) {
-    const close = snap.repo && queue.length > 2 && queue.some((q) => q.repo && Math.abs(ms(q.time) - ms(snap.time)) < 2 * HOUR);
-    if (!close) queue.push(snap);
-  }
-  const posts = new Map();
-  let read = 0;
-  const section = main.querySelector(".feed");
-  const show = feed(section);
-  const status = section.querySelector("[role=status]");
-  const next = document.getElementById("next");
+/** The posts of a topic, from all of its boards or those of one day. */
+function topicPosts(token, title, section) {
+  let turn = 0;
+  let allSeen;
+  return async function showPosts(seen, day) {
+    const mine = ++turn;
+    const old = () => token !== view || mine !== turn;
+    const best = seen.reduce((a, b) => (b.rank < a.rank ? b : a));
+    section.innerHTML = `${feedHtml(day ? `${shortDay(day)}的微博` : "当时的微博")}${
+      day ? `<p class="only"><button class="act" data-all>看所有日子的微博</button><a class="act" href="${esc(boardUrl(best.snap.time, title))}">看当天的榜单</a></p>` : ""
+    }<div id="next"></div>`;
+    if (day)
+      section.querySelector("[data-all]").onclick = () => {
+        main.querySelector(".course [aria-pressed=true]")?.setAttribute("aria-pressed", false);
+        showPosts(allSeen);
+      };
+    else allSeen = seen;
+    section.querySelector(".posts").before(...section.querySelectorAll(".only"));
 
-  const load = async () => {
-    next.innerHTML = '<p class="note">正在读取微博…</p>';
-    const batch = queue.slice(read, read + SNAPS_PER_LOAD);
-    const lists = await Promise.all(batch.map((snap) => getPosts(snap, title)));
-    if (token !== view) return;
-    read += batch.length;
-    // The same post is collected again and again, keep its latest numbers.
-    batch.forEach((snap, i) =>
-      lists[i].forEach((p) => {
-        const known = posts.get(p.key);
-        if (!known || known.from < snap.time) posts.set(p.key, { ...p, from: snap.time });
-      })
-    );
-    show([...posts.values()]);
-    status.textContent = posts.size ? `${posts.size} 条` : "";
-    next.innerHTML = "";
-    if (read < queue.length) {
-      next.innerHTML = `<button class="more">还有 ${queue.length - read} 次存档没读，继续读</button>`;
-      next.firstElementChild.onclick = attempt;
-    } else if (!posts.size) next.innerHTML = '<p class="note">这个话题只存到了榜单，没有存到微博。</p>';
+    // The best, last and first snapshots come first, then the ones between.
+    // The new crawler reads a topic about every 4 hours, so boards close by share their posts.
+    const queue = [];
+    for (const { snap } of new Set([best, seen[seen.length - 1], seen[0], ...seen])) {
+      const close = snap.repo && queue.length > 2 && queue.some((q) => q.repo && Math.abs(ms(q.time) - ms(snap.time)) < 2 * HOUR);
+      if (!close) queue.push(snap);
+    }
+    const posts = new Map();
+    let read = 0;
+    const show = feed(section);
+    const status = section.querySelector("[role=status]");
+    const next = document.getElementById("next");
+
+    const load = async () => {
+      next.innerHTML = '<p class="note">正在读取微博…</p>';
+      const batch = queue.slice(read, read + SNAPS_PER_LOAD);
+      const lists = await Promise.all(batch.map((snap) => getPosts(snap, title)));
+      if (old()) return;
+      read += batch.length;
+      // The same post is collected again and again, keep its latest numbers.
+      batch.forEach((snap, i) =>
+        lists[i].forEach((p) => {
+          const known = posts.get(p.key);
+          if (!known || known.from < snap.time) posts.set(p.key, { ...p, from: snap.time });
+        })
+      );
+      show([...posts.values()]);
+      status.textContent = posts.size ? `${posts.size} 条` : "";
+      next.innerHTML = "";
+      if (read < queue.length) {
+        next.innerHTML = `<button class="more">还有 ${queue.length - read} 次存档没读，继续读</button>`;
+        next.firstElementChild.onclick = attempt;
+      } else if (!posts.size) next.innerHTML = '<p class="note">这个话题只存到了榜单，没有存到微博。</p>';
+    };
+    const attempt = () =>
+      load().catch((e) => {
+        if (old()) return;
+        next.innerHTML = failed(e);
+        next.querySelector("[data-again]").onclick = attempt;
+      });
+    await attempt();
   };
-  const attempt = () =>
-    load().catch((e) => {
-      if (token !== view) return;
-      next.innerHTML = failed(e);
-      next.querySelector("[data-again]").onclick = attempt;
-    });
-  await attempt();
+}
+
+/* ---------- a topic day by day ---------- */
+
+const DAY = 24 * HOUR;
+const dayName = (t) => new Date(t).toISOString().slice(0, 10);
+
+/**
+ * The time each board speaks for: halfway to its neighbours, an hour to each side at
+ * most, like in the index. What is left over was not stored.
+ */
+function reaches(snaps) {
+  const times = snaps.map((s) => ms(s.time));
+  return new Map(
+    snaps.map((snap, i) => [
+      snap,
+      [
+        times[i] - Math.min(HOUR, i ? (times[i] - times[i - 1]) / 2 : HOUR),
+        times[i] + Math.min(HOUR, i + 1 < times.length ? (times[i + 1] - times[i]) / 2 : HOUR),
+      ],
+    ])
+  );
+}
+
+/** Days a topic was listed: [{ day, best, time, blocks: [{ from, to, rank, at }] }], times in minutes of the day. */
+function daysOf(snaps, seen) {
+  const reach = reaches(snaps);
+  const days = new Map();
+  for (const { snap, rank, later } of seen) {
+    let [from, to] = reach.get(snap);
+    if (later) from = ms(snap.time);
+    // Around midnight a block belongs to both days.
+    for (let start = Math.floor(from / DAY) * DAY; start < to; start += DAY) {
+      const day = dayName(start);
+      const block = { from: Math.max(0, from - start) / 60e3, to: Math.min(DAY, to - start) / 60e3, rank, at: snap.time };
+      // But a day needs a board of its own.
+      if (!days.has(day) && !snap.time.startsWith(day)) continue;
+      if (!days.has(day)) days.set(day, { day, best: { rank, at: snap.time }, time: 0, blocks: [] });
+      const known = days.get(day);
+      known.blocks.push(block);
+      known.time += block.to - block.from;
+      if (snap.time.startsWith(day) && rank < known.best.rank) known.best = { rank, at: snap.time };
+    }
+  }
+  return [...days.values()];
+}
+
+function daysLede(days, seen, snaps, heat) {
+  const best = seen.reduce((a, b) => (b.rank < a.rank ? b : a));
+  const reach = reaches(snaps);
+  // A stay goes on until a board lacks the topic or too long nothing was stored.
+  let stay, longest = { length: 0 }, last;
+  for (const { snap } of seen) {
+    const [from, to] = reach.get(snap);
+    stay = last && from - last < 60e3 ? stay : { from: snap.time, start: from };
+    last = to;
+    stay.length = to - stay.start;
+    if (stay.length > longest.length) longest = stay;
+  }
+  const total = days.reduce((n, d) => n + d.time, 0);
+  const [from, to] = [days[0].day, days[days.length - 1].day];
+  const oneYear = from.slice(0, 4) === to.slice(0, 4);
+  const until = oneYear ? shortDay(to) : dayText(to);
+  const when = (t) => (oneYear ? timeText(t) : `${dayText(t)} ${t.slice(11)}`);
+  return `${dayText(from)}到${until}，有 <b>${days.length} 天</b>上过榜，加起来${lengthText(total)}。
+    ${when(best.snap.time)} 排到最高的<b>${rankText(best.rank)}</b>${heat ? `，最高热度 <b>${big(heat)}</b>` : ""}。
+    最长的一次从${when(longest.from)} 起，连续${lengthText(longest.length / 60e3)}。`;
+}
+
+/** One row a day, from midnight to midnight, and a word on the days in between. */
+function dayRows(box, days, snaps, monthName, pick) {
+  const stored = new Map();
+  for (const [snap, [from, to]] of reaches(snaps)) {
+    for (let start = Math.floor(from / DAY) * DAY; start < to; start += DAY) {
+      const day = dayName(start);
+      if (!stored.has(day)) stored.set(day, []);
+      stored.get(day).push([Math.max(0, from - start) / 60e3, Math.min(DAY, to - start) / 60e3]);
+    }
+  }
+  const height = (rank) => 40 - (34 * (Math.min(rank, 50) - 1)) / 49;
+  const lane = ({ day, blocks }) => {
+    let gaps = "", end = 0;
+    for (const [from, to] of [...(stored.get(day) || []), [1440, 1440]]) {
+      if (from - end > 1) gaps += `<rect class="gap" x="${end}" width="${from - end}" y="0" height="42"/>`;
+      end = Math.max(end, to);
+    }
+    return `<svg viewBox="0 0 1440 42" preserveAspectRatio="none" aria-hidden="true">${gaps}${blocks
+      .map(({ from, to, rank }) => {
+        const top = 42 - height(rank);
+        return `<rect class="bar" x="${from}" width="${to - from}" y="${top}" height="${height(rank)}"/><path class="line" d="M${from} ${top}H${to}"/>`;
+      })
+      .join("")}</svg>`;
+  };
+  const facts = (d) => `<b>${d.best.rank ? `第 ${d.best.rank}` : "置顶"}</b><small>${lengthText(d.time)}</small>`;
+  const row = (d) => `<button class="day-row" data-day="${d.day}" aria-pressed="false" aria-label="${dayText(d.day)}，最高${rankText(d.best.rank)}，在榜${lengthText(d.time)}">
+    <span>${shortDay(d.day)}<small>${weekday(d.day).replace("星期", "周")}</small></span>${lane(d)}<span class="facts">${facts(d)}</span></button>`;
+  const pause = (a, b) => {
+    const count = Math.round((ms(b) - ms(a)) / DAY) - 1;
+    if (count < 1) return "";
+    let without = 0;
+    for (let t = ms(a) + DAY; t < ms(b); t += DAY) if (!stored.has(dayName(t))) without++;
+    return `<p class="pause">${without === count ? `${count} 天没有存档` : `${count} 天没上榜${without ? `，其中 ${without} 天没有存档` : ""}`}</p>`;
+  };
+  const rows = (list) => list.map((d, i) => (i ? pause(list[i - 1].day, d.day) : "") + row(d)).join("");
+
+  // Many days are put away by month, except the month the reader came for.
+  const months = [...new Set(days.map((d) => d.day.slice(0, 7)))];
+  const open = months.includes(monthName) ? monthName : months[0];
+  const body =
+    days.length <= 14 || months.length < 2
+      ? rows(days)
+      : months
+          .map((m) => {
+            const its = days.filter((d) => d.day.startsWith(m));
+            const best = Math.min(...its.map((d) => d.best.rank));
+            return `<details ${m === open ? "open" : ""}><summary><b>${monthText(m)}</b>${its.length} 天上榜，${bestText(best)}，${lengthText(its.reduce((n, d) => n + d.time, 0))}</summary>${rows(its)}</details>`;
+          })
+          .join("");
+  box.innerHTML = `<p class="dim key">一行是一天。红块越宽，在榜越久；越高，排名越靠前。灰底是没存到的时段。点一天看当天的微博。</p>
+    <div class="hours" aria-hidden="true"><span></span><div>${[0, 6, 12, 18, 24].map((h) => `<small style="left:${(100 * h) / 24}%">${h} 点</small>`).join("")}</div><span></span></div>${body}`;
+
+  box.onclick = (e) => {
+    const chosen = e.target.closest(".day-row");
+    if (!chosen) return;
+    box.querySelectorAll(".day-row").forEach((r) => r.setAttribute("aria-pressed", r === chosen));
+    pick(chosen.dataset.day);
+  };
+  // Reads out the rank under the pointer.
+  box.querySelectorAll(".day-row").forEach((el) => {
+    const d = days.find((d) => d.day === el.dataset.day);
+    const out = el.querySelector(".facts");
+    const svg = el.querySelector("svg");
+    svg.onpointermove = (e) => {
+      const { left, width } = svg.getBoundingClientRect();
+      const minute = (1440 * (e.clientX - left)) / width;
+      const block = d.blocks.find((b) => minute >= b.from && minute <= b.to);
+      out.innerHTML = block ? `<b>${rankText(block.rank)}</b><small>${block.at.slice(11)}</small>` : facts(d);
+    };
+    svg.onpointerleave = () => (out.innerHTML = facts(d));
+  });
 }
 
 /** The line and the area under it. Both break where the topic was off the board. */
