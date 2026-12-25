@@ -149,6 +149,7 @@ svg .peak { fill: var(--red); font-size: 16px; font-weight: 900; }
 .post header .dim { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .post .text { margin: 4px 0 6px; overflow-wrap: anywhere; white-space: pre-line; }
 .post .text.cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+.post .full { display: inline-block; padding: 8px 0; }
 .post .tag { color: var(--dim); }
 .post blockquote { margin: 0 0 8px; padding-inline-start: 16px; border-inline-start: 1px solid var(--line); font-size: 15px; }
 .replies { list-style: none; margin-top: 10px; padding: 0 0 0 16px; border-inline-start: 1px solid var(--line); font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; }

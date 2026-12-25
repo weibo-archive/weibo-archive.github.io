@@ -107,6 +107,7 @@ function postHtml(p, open) {
     <header><b>${esc(p.user)}</b>${p.about ? `<span class="dim">${esc(p.about)}</span>` : ""}</header>
     <p class="text ${long ? "cut" : ""}">${textHtml(p.text.replace(/\n\s*\n/g, "\n"))}</p>
     ${long ? '<button class="act" data-expand>展开全文</button>' : ""}
+    ${p.truncated && p.link ? `<a class="act full" href="${esc(p.link)}" target="_blank" rel="noreferrer">只存到开头，去微博看全文</a>` : ""}
     ${p.quote ? `<blockquote><b>${esc(p.quote.user)}</b>：${esc(p.quote.text)}</blockquote>` : ""}
     <p class="dim">${facts.map(esc).join("　")}${
       p.link ? `　<a href="${esc(p.link)}" target="_blank" rel="noreferrer">原微博</a>` : ""
@@ -180,6 +181,7 @@ const feedHtml = (name) => `<h2>${name}<span class="dim" role="status"></span>
 
 /* ---------- longest on the board ---------- */
 
+const HOUR = 3600e3;
 const lengthText = (minutes) =>
   minutes < 60 ? "不到 1 小时" : minutes < 72 * 60 ? `约 ${Math.round(minutes / 60)} 小时` : `约 ${+(minutes / 1440).toFixed(1)} 天`;
 const periodText = (p) => (p.length > 4 ? monthText(p) : `${p}年`);
@@ -540,7 +542,12 @@ async function showTopic(token, monthName, title) {
     .catch(() => {});
 
   // The best, last and first snapshots come first, then the ones between.
-  const queue = [...new Set([best, seen[seen.length - 1], seen[0], ...seen])].map((s) => s.snap);
+  // The new crawler reads a topic about every 4 hours, so boards close by share their posts.
+  const queue = [];
+  for (const { snap } of new Set([best, seen[seen.length - 1], seen[0], ...seen])) {
+    const close = snap.repo && queue.length > 2 && queue.some((q) => q.repo && Math.abs(ms(q.time) - ms(snap.time)) < 2 * HOUR);
+    if (!close) queue.push(snap);
+  }
   const posts = new Map();
   let read = 0;
   const section = main.querySelector(".feed");
@@ -853,6 +860,8 @@ async function showBoard(token, time, title) {
       const once = new Map(posts.map((p) => [p.key, p]));
       feed(section)([...once.values()]);
       note.hidden = once.size > 0;
+      if (posts.from && Math.abs(ms(posts.from) - ms(snap.time)) > HOUR / 2)
+        section.querySelector("[role=status]").textContent = `${timeText(posts.from)} 抓的`;
       note.textContent = "这个话题只存到了榜单，没有存到微博。";
     } catch (e) {
       if (token !== view) return;

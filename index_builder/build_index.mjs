@@ -27,7 +27,7 @@
 //   2026.12.wb.beta/<time>.json       a file in weibo-archive/data-2021-2026
 //   data-2027/2027-01-01T09:20        a line of boards/2027-01-01.jsonl in weibo-archive/data-2027
 //
-// The new crawler takes a board every 10 minutes, which would make the index too
+// The new crawler takes a board every 30 minutes, which would make the index too
 // large to search in. So only the first board of each hour is a snapshot. A topic
 // that was missing there but listed later in the same hour gets its best rank + 100.
 //

@@ -164,7 +164,7 @@ export async function getBoardDetails(snap) {
 }
 
 /**
- * Every board of the days a topic was listed, 10 minutes apart, or null if
+ * Every board of the days a topic was listed, half an hour apart, or null if
  * there is only the old format or it would be too much to download.
  */
 export async function getCourse(title, seen) {
@@ -187,7 +187,7 @@ export async function getCourse(title, seen) {
 
 const count = (v) => (Number.isFinite(+v) ? +v : 0);
 
-/** Posts collected for a topic around one snapshot. */
+/** Posts collected for a topic around one snapshot. `from` of the list is when, if known. */
 export const getPosts = (snap, title) => (snap.repo ? newPosts(snap, title) : oldPosts(snap, title));
 
 async function oldPosts(snap, title) {
@@ -219,24 +219,56 @@ async function oldPosts(snap, title) {
   );
 }
 
+/* The crawler reads the posts of a topic when it is first listed and about every
+   4 hours after that, so the round of a board mostly lacks the topic. The one before
+   has it, or a later one if there was no time left. Rounds are half an hour apart. */
+const ROUNDS_BEFORE = 16;
+const ROUNDS_AFTER = 6;
+
+const missing = (fallback) => (error) => {
+  if (error.message !== "404") throw error;
+  return fallback;
+};
+const nextDay = (day, step) => new Date(Date.parse(`${day}T00:00Z`) + step * 864e5).toISOString().slice(0, 10);
+
+/** The round to show for a topic at some time: { day, run, topic }, or null. */
+async function findRound(base, time, title) {
+  const roundsOf = async (day) => {
+    const { runs } = await getJson(`${base}/days/${day}.json`).catch(missing({ runs: [] }));
+    return runs.map(({ run }) => ({ day, run, time: `${day}T${run.slice(0, 2)}:${run.slice(-2)}` }));
+  };
+  const read = async (round) => {
+    const { topics } = await getJson(`${base}/runs/${round.day}/${round.run}.json`).catch(missing({ topics: [] }));
+    return { ...round, topic: topics.find((t) => t.title === title) };
+  };
+  // A few at a time, the closest first.
+  const search = async (rounds) => {
+    for (let i = 0; i < rounds.length; i += 4) {
+      const found = (await Promise.all(rounds.slice(i, i + 4).map(read))).find((r) => r.topic);
+      if (found) return found;
+    }
+    return null;
+  };
+  const day = time.slice(0, 10);
+  const today = await roundsOf(day);
+  const before = today.filter((r) => r.time <= time).reverse();
+  const after = today.filter((r) => r.time > time);
+  return (
+    (await search(before.slice(0, ROUNDS_BEFORE))) ||
+    (before.length < ROUNDS_BEFORE &&
+      (await search((await roundsOf(nextDay(day, -1))).reverse().slice(0, ROUNDS_BEFORE - before.length)))) ||
+    (await search(after.slice(0, ROUNDS_AFTER))) ||
+    (after.length < ROUNDS_AFTER &&
+      (await search((await roundsOf(nextDay(day, 1))).slice(0, ROUNDS_AFTER - after.length)))) ||
+    null
+  );
+}
+
 async function newPosts(snap, title) {
   const base = NEW(snap.repo);
-  const day = dayOf(snap);
-  const { runs } = await getJson(`${base}/days/${day}.json`);
-  // Posts are collected apart from the boards, so take the closest round that
-  // has the topic. Three tries are enough, it is listed for a reason.
-  const minutes = (hhmm) => +hhmm.slice(0, 2) * 60 + +hhmm.slice(-2);
-  const at = minutes(snap.time.slice(11));
-  const near = runs
-    .map((r) => r.run)
-    .sort((a, b) => Math.abs(minutes(a) - at) - Math.abs(minutes(b) - at))
-    .slice(0, 3);
-  let topic, run;
-  for (run of near) {
-    topic = (await getJson(`${base}/runs/${day}/${run}.json`)).topics.find((t) => t.title === title);
-    if (topic) break;
-  }
-  if (!topic) return [];
+  const round = await findRound(base, snap.time, title);
+  if (!round) return [];
+  const { day, run, topic } = round;
 
   const refs = ["hot", "realtime"].flatMap((kind) => (topic[kind] || []).map((ref) => ({ ...ref, kind })));
   const stored = [...new Set(refs.map((r) => r.run))];
@@ -254,7 +286,7 @@ async function newPosts(snap, title) {
       [...new Set([...stored, run])].sort().map((r) => read("comments", [r], "post").catch(() => new Map()))
     ).then((maps) => new Map(maps.flatMap((m) => [...m]))),
   ]);
-  return refs
+  const list = refs
     .filter((ref) => posts.has(ref.id))
     .map((ref) => {
       const post = posts.get(ref.id);
@@ -263,7 +295,8 @@ async function newPosts(snap, title) {
         kind: ref.kind,
         user: post.user?.name || "",
         about: post.user?.verified,
-        text: post.text || "",
+        text: post.truncated ? (post.text || "").replace(/\s*(\.{3}|…)\s*全文\s*$/, "…") : post.text || "",
+        truncated: post.truncated,
         time: post.at.slice(0, 16),
         likes: count(ref.likes),
         comments: count(ref.comments),
@@ -274,7 +307,6 @@ async function newPosts(snap, title) {
           post.ad && "推广",
           post.region && `IP 属地 ${post.region}`,
           post.edits && "编辑过",
-          post.truncated && "正文不完整",
         ].filter(Boolean),
         video: post.video && (post.video.title || "无标题"),
         quote: post.repost_of && {
@@ -288,6 +320,8 @@ async function newPosts(snap, title) {
         })),
       };
     });
+  list.from = round.time;
+  return list;
 }
 
 export const weiboSearch = (title) =>
