@@ -3,6 +3,15 @@
 //   months.json    ["2021-09", ..., "2027-01"]
 //   2027-01.json   { "snaps": [id, ...], "topics": { title: [snap, rank, snap, rank, ...] } }
 //
+//   titles.json    { "2025": version, "2026-12": version, ... }
+//   titles/2025.json   { "version", "months": { "2025-01": { titles, first, times, best } } }
+//
+// The month files of all years are too much to download for a search, so titles/
+// repeats only what a search shows. Every finished year is one file, and the newest
+// year has a file a month, because only its last one keeps changing. Topics are in
+// the order they came up. "first" is in minutes since the topic before, starting from
+// the beginning of the month, "times" is how often it was listed, "best" its best rank.
+//
 // "snap" is the distance to the previous snapshot the topic was listed in.
 // "rank" is the position on the board, 0 being a pinned entry. Months are in
 // Beijing time. A snapshot id is one of:
@@ -20,6 +29,7 @@
 // What the index folder already has is not read again. Months are handled one at a
 // time to keep the disk usage small.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -115,6 +125,46 @@ const newData = (repo, names, name) => {
     };
 };
 
+const readJson = (path, fallback) => existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : fallback;
+
+function titlesOf(month) {
+    const { snaps, topics } = readJson(join(out, `${month}.json`));
+    const start = Date.parse(`${month}-01T00:00+08:00`);
+    const list = Object.entries(topics).map(([title, flat]) => ({
+        title,
+        first: Math.floor((timeOf(snaps[flat[0]]) - start) / 60e3),
+        times: flat.length / 2,
+        best: flat.reduce((best, rank, i) => i % 2 ? Math.min(best, rank % 100) : best, 99),
+    })).sort((a, b) => a.first - b.first);
+    return {
+        titles: list.map(t => t.title),
+        first: list.map((t, i) => t.first - (i ? list[i - 1].first : 0)),
+        times: list.map(t => t.times),
+        best: list.map(t => t.best),
+    };
+}
+
+/** Brings titles/ up to date after `month` was written. */
+function updateTitles(months, month, changed) {
+    const newest = months[months.length - 1].slice(0, 4);
+    const fileOf = m => m.startsWith(newest) ? m : m.slice(0, 4);
+    const listed = join(out, 'titles.json');
+    const old = readJson(listed, {});
+    const versions = {};
+    mkdirSync(join(out, 'titles'), { recursive: true });
+    for (const name of new Set(months.map(fileOf))) {
+        versions[name] = old[name];
+        if (old[name] && !(changed && name === fileOf(month))) continue;
+        const content = Object.fromEntries(months.filter(m => fileOf(m) === name).map(m => [m, titlesOf(m)]));
+        const version = createHash('sha256').update(JSON.stringify(content)).digest('hex').slice(0, 12);
+        versions[name] = version;
+        writeFileSync(join(out, 'titles', `${name}.json`), JSON.stringify({ version, months: content }));
+    }
+    writeFileSync(listed, JSON.stringify(versions));
+    // The months of a year that has just ended are in one file now.
+    for (const name of Object.keys(old)) if (!versions[name]) rmSync(join(out, 'titles', `${name}.json`), { force: true });
+}
+
 mkdirSync(out, { recursive: true });
 for (const repo of repos) {
     const name = basename(repo).replace(/\.git$/, '');
@@ -156,12 +206,15 @@ for (const repo of repos) {
         });
         // fromEntries, so that a topic named "__proto__" is only a name.
         const topics = Object.fromEntries([...seen].map(([title, { flat }]) => [title, flat]));
-        writeFileSync(file, JSON.stringify({ snaps, topics }));
+        const text = JSON.stringify({ snaps, topics });
+        const changed = !existsSync(file) || readFileSync(file, 'utf8') !== text;
+        writeFileSync(file, text);
 
         // After every month, so that an interrupted run leaves a usable index.
         const listed = join(out, 'months.json');
-        const months = new Set(existsSync(listed) ? JSON.parse(readFileSync(listed, 'utf8')) : []);
-        writeFileSync(listed, JSON.stringify([...months.add(month)].sort()));
+        const months = [...new Set(readJson(listed, [])).add(month)].sort();
+        writeFileSync(listed, JSON.stringify(months));
+        updateTitles(months, month, changed);
         console.log(`${name} ${month}: ${snaps.length} snapshots (${snaps.length - before} new), ${seen.size} topics`);
     }
 }

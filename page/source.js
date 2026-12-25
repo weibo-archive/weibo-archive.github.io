@@ -60,6 +60,63 @@ export async function getMonth(month) {
   return months.get(month);
 }
 
+/* Titles for the search. A file only changes together with its version, so it is
+   kept in the browser until then, and the next search has nothing to download. */
+const STORE = "titles";
+const openStore = async () => {
+  try {
+    return await caches.open(STORE);
+  } catch {
+    return null; // Private windows and the like. The search works without.
+  }
+};
+
+/** Files with the titles of all months: [{ name, version }], newest first. */
+export async function getTitleFiles() {
+  const versions = await getJson(`${INDEX}/titles.json`);
+  const files = Object.keys(versions).sort().reverse().map((name) => ({ name, version: versions[name] }));
+  const current = new Set(files.map(storedAs));
+  openStore()
+    .then(async (store) => {
+      for (const { url } of (await store?.keys()) || []) if (!current.has(url)) store.delete(url);
+    })
+    .catch(() => {});
+  return files;
+}
+const storedAs = ({ name, version }) => `${INDEX}/titles/${name}.json?${version}`;
+
+/** [{ month, titles, first, times, best }], newest month first. */
+const titles = new Map();
+export function getTitles(file) {
+  const key = storedAs(file);
+  if (!titles.has(key)) {
+    const request = readTitles(file, key);
+    request.catch(() => titles.delete(key));
+    titles.set(key, request);
+  }
+  return titles.get(key);
+}
+async function readTitles(file, key) {
+  const store = await openStore();
+  const stored = await store?.match(key).catch(() => null);
+  let data = await stored?.json().catch(() => null);
+  if (!data) {
+    const response = await fetch(`${INDEX}/titles/${file.name}.json`);
+    if (!response.ok) throw new Error(`${response.status}`);
+    const text = await response.text();
+    data = JSON.parse(text);
+    // GitHub may still hand out the previous file for some minutes.
+    if (data.version === file.version) store?.put(key, new Response(text)).catch(() => {});
+  }
+  return Object.entries(data.months)
+    .map(([month, { titles, first, times, best }]) => {
+      let at = Date.parse(`${month}-01T00:00+08:00`);
+      return { month, titles, times, best, first: first.map((minutes) => (at += minutes * 60e3)) };
+    })
+    .reverse();
+}
+export const timeOf = beijing;
+
 /** Titles on the board of one snapshot, by rank. */
 export function boardOf(month, snap) {
   const board = [];
@@ -177,6 +234,7 @@ async function newPosts(snap, title) {
         key: ref.id,
         kind: ref.kind,
         user: post.user?.name || "",
+        about: post.user?.verified,
         text: post.text || "",
         time: post.at.slice(0, 16),
         likes: count(ref.likes),
@@ -186,7 +244,6 @@ async function newPosts(snap, title) {
         link: /^\d+$/.test(ref.id) ? `https://m.weibo.cn/detail/${ref.id}` : null,
         notes: [
           post.ad && "推广",
-          post.user?.verified,
           post.region && `IP 属地 ${post.region}`,
           post.edits && "编辑过",
           post.truncated && "正文不完整",
