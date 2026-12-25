@@ -25,6 +25,7 @@ h1, h2, h3, p, ul { margin: 0; }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 4px; }
 button, input { font: inherit; color: inherit; background: none; border: 0; border-radius: 0; padding: 0; }
 button { cursor: pointer; text-align: start; }
+a, button, summary { touch-action: manipulation; }
 button:disabled { cursor: default; color: var(--dim); opacity: 0.5; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .wrap, #top, footer { max-width: 1180px; margin-inline: auto; padding-inline: 16px; }
@@ -70,7 +71,6 @@ h2 .dim { font-weight: 400; }
 .front summary { list-style: none; }
 .front summary::before { content: "看全部"; }
 .front [open] > summary::before { content: "收起"; }
-.titles > a:hover, .one-day h2 a:hover, .hit:hover .name { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px; }
 
 /* The index is not there yet */
 .wait { max-width: 34em; margin: auto; padding: 64px 0 40px; text-align: center; }
@@ -80,7 +80,6 @@ h2 .dim { font-weight: 400; }
 .years { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 20px; margin: 0; }
 .years:empty { display: none; }
 .years a { display: inline-flex; gap: 5px; align-items: baseline; min-height: 40px; line-height: 40px; text-decoration: none; }
-.years a:hover { text-decoration: underline; text-underline-offset: 5px; }
 .years [aria-current] { font-weight: 900; color: var(--red); }
 .hit { display: grid; grid-template-columns: 7.5em minmax(0, 1fr) auto; gap: 0 16px; align-items: baseline; padding: 9px 0; border-bottom: 1px solid var(--line); text-decoration: none; }
 .hit .name { font-size: 18px; }
@@ -89,13 +88,13 @@ mark { background: none; color: var(--red); font-weight: 900; }
 /* A topic */
 .topic { max-width: 40rem; margin-inline: auto; padding-top: 22px; }
 .topic h1 { font-size: clamp(22px, 3.4vw, 30px); font-weight: 900; line-height: 1.4; }
+.topic > .dim a { display: inline-block; padding: 8px 0; }
 .topic > p > .act { display: inline-flex; align-items: center; }
 .days { margin-top: 14px; }
 .days summary { width: fit-content; padding: 9px 0; cursor: pointer; list-style: none; }
 .days summary::-webkit-details-marker { display: none; }
 .days p { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5em, 1fr)); }
 .days a { padding: 6px 0; text-decoration: none; }
-.days a:hover { text-decoration: underline; }
 .post { padding: 18px 0; border-bottom: 1px solid var(--line); }
 .post > b { font-weight: 900; }
 .post .text { overflow-wrap: anywhere; white-space: pre-line; }
@@ -123,12 +122,18 @@ mark { background: none; color: var(--red); font-weight: 900; }
 
 .year-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px 32px; }
 .month h2 { justify-content: space-between; padding: 4px 0; border-top-width: 2px; border-bottom: 0; font-size: 19px; }
-.month h2 button:disabled { opacity: 1; }
 .month .grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; font-size: 14px; line-height: 32px; }
 .month small { font-size: 12px; line-height: 22px; color: var(--dim); }
 .month .grid span { color: var(--dim); opacity: 0.6; }
 .month .grid a { background: var(--band); text-decoration: none; }
-.month .grid a:hover { background: var(--plate); color: #fff; }
+
+/* Only for a mouse. On a phone the first tap could go to the hover, and not to the link. */
+@media (hover: hover) {
+  .titles > a:hover, .one-day h2 a:hover, .hit:hover .name { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px; }
+  .years a:hover { text-decoration: underline; text-underline-offset: 5px; }
+  .days a:hover { text-decoration: underline; }
+  .month .grid a:hover { background: var(--plate); color: #fff; }
+}
 
 @media (max-width: 760px) {
   #top { gap: 0 14px; padding-top: 10px; }
@@ -139,18 +144,14 @@ mark { background: none; color: var(--red); font-weight: 900; }
   .titles.first { grid: auto / 1fr; }
   .one-day, .titles { grid-template-columns: 1fr; }
   .one-day { padding: 8px 0 14px; }
-  .one-day h2 { padding: 8px 0; background: var(--bg); }
+  .one-day h2 { padding: 0; background: var(--bg); }
+  .one-day h2 a { display: block; padding: 8px 0; }
   .one-day h2 span { display: inline; margin-inline-start: 4px; }
   .wrap > .years { gap: 0 13px; font-size: 17px; }
-  .year-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 18px; }
-  .month:not(.open) { cursor: pointer; }
-  .month:not(.open) h2 { font-size: 16px; }
-  .month:not(.open) small { display: none; }
-  .month:not(.open) .grid { gap: 1px; line-height: 12px; font-size: 0; pointer-events: none; }
-  .month:not(.open) .grid a { background: var(--line); }
-  .month:not(.open) .grid > :is(a, span) { height: 12px; }
-  .month.open { grid-column: 1 / -1; }
-  .month.open .grid { font-size: 17px; line-height: 44px; }
+  .year-grid { grid-template-columns: 1fr; gap: 20px; }
+  .month { order: var(--from-end); }
+  .month.empty { display: none; }
+  .month .grid { font-size: 17px; line-height: 46px; }
   .hit { grid-template-columns: minmax(0, 1fr) auto; }
   .hit .name { grid-column: 1 / -1; grid-row: 1; }
 }

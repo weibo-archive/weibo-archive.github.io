@@ -563,7 +563,6 @@ async function showYear(token, wanted) {
   const year = years.includes(wanted.slice(0, 4)) ? wanted.slice(0, 4) : years[0];
   // Without counts, any day of a stored month can be tried.
   const countsOf = (m) => (months.includes(m) ? days?.[m] || Array(daysIn(m)).fill(null) : Array(daysIn(m)).fill(0));
-  const open = wanted.length === 7 ? wanted : [...months].reverse().find((m) => m.startsWith(year));
   document.title = `${year}年 - 微博热搜存档`;
 
   main.innerHTML = `<div class="wrap">
@@ -572,8 +571,9 @@ async function showYear(token, wanted) {
     <div class="year-grid">${Array.from({ length: 12 }, (_, i) => {
       const m = `${year}-${String(i + 1).padStart(2, "0")}`;
       const has = months.includes(m);
-      return `<div class="month ${m === open ? "open" : ""}" ${has ? `data-month="${m}"` : ""}>
-        <h2><button ${has ? "" : "disabled"} aria-expanded="${m === open}">${i + 1}月</button></h2>
+      // On a phone the months stand below each other, the newest first.
+      return `<div class="month ${has ? "" : "empty"}" ${m === wanted ? 'id="wanted"' : ""} style="--from-end:${12 - i}">
+        <h2>${i + 1}月</h2>
         <div class="grid">${[..."日一二三四五六"].map((d) => `<small>${d}</small>`).join("")}${"<span></span>".repeat(new Date(ms(`${m}-01`)).getUTCDay())}${countsOf(m)
           .map((n, d) => {
             const day = `${m}-${String(d + 1).padStart(2, "0")}`;
@@ -582,20 +582,6 @@ async function showYear(token, wanted) {
           .join("")}</div></div>`;
     }).join("")}</div>
   </div>`;
-  // On a phone the year is an overview first, and a month opens at a tap.
-  main.querySelectorAll("[data-month]").forEach(
-    (el) =>
-      (el.onclick = (e) => {
-        if (e.target.closest("a") || el.classList.contains("open")) return;
-        main.querySelectorAll(".month").forEach((other) => {
-          other.classList.toggle("open", other === el);
-          other.querySelector("button").setAttribute("aria-expanded", other === el);
-        });
-        el.scrollIntoView({ block: "nearest" });
-        history.replaceState(null, "", dayUrl(el.dataset.month));
-        here = location.hash;
-      })
-  );
 }
 
 /* ---------- addresses ---------- */
@@ -672,6 +658,8 @@ async function route() {
   }
   if (token !== view) return;
   scrollTo(0, y);
+  // On a wide screen a year is seen at a glance.
+  if (!y && innerWidth <= 760) document.getElementById("wanted")?.scrollIntoView();
   here = hash;
 }
 
