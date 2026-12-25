@@ -45,25 +45,30 @@ function changeOf(month, snap, title, rank) {
   return was.rank > rank ? `↑${was.rank - rank}` : `↓${rank - was.rank}`;
 }
 
+/** The mark after a title sticks to its last characters, so that it never has a line of its own. */
+function marked(title, mark) {
+  const letters = [...title];
+  const end = letters.splice(-2).join("");
+  return `<span><span class="name">${esc(letters.join(""))}</span><span class="end"><span class="name">${esc(end)}</span><small class="change">${mark}</small></span></span>`;
+}
+
 const row = (month, snap, { title, rank }, url, current) =>
   `<a class="row ${rank > 0 && rank < 4 ? "high" : ""}" href="${esc(url)}" ${current ? 'aria-current="true"' : ""}>
-    <i>${rank || "顶"}</i><span><span class="name">${esc(title)}</span> <small class="change">${changeOf(month, snap, title, rank)}</small></span>
+    <i>${rank || "顶"}</i>${marked(title, changeOf(month, snap, title, rank))}
     <small data-heat="${esc(title)}"></small></a>`;
 
 const addHeat = (token, snap) =>
   getBoardDetails(snap)
     .then((details) => {
       if (token !== view) return;
-      const most = Math.max(...[...details.values()].map((d) => d.heat || 0));
       main.querySelectorAll("[data-heat]").forEach((el) => {
         const { heat, tag } = details.get(el.dataset.heat) || {};
         if (heat) el.textContent = `${el.dataset.label || ""}${big(heat)}`;
-        const line = el.closest(".row");
-        if (heat) line?.style.setProperty("--bar", `${(100 * heat) / most}%`);
-        const change = line?.querySelector(".change");
+        // One mark is enough: what Weibo stressed, or else how the rank changed.
+        const change = el.closest(".row")?.querySelector(".change");
         if (!tag || !change) return;
-        if (change.textContent === "新") change.textContent = "";
-        change.insertAdjacentHTML("beforebegin", seal(tag));
+        if (tag !== "新") change.innerHTML = `<b class="seal">${esc(tag)}</b>`;
+        else if (!change.textContent) change.textContent = tag;
       });
     })
     .catch(() => {});
@@ -199,7 +204,7 @@ function coverText({ from, to, covered }) {
 const longestRows = (topics, numbered) =>
   topics
     .map(
-      ([title, minutes, month], i) => `<a class="row ${numbered ? (i < 3 ? "high" : "") : "plain"}" style="--bar:${(100 * minutes) / topics[0][1]}%" href="${esc(topicUrl(month, title))}">
+      ([title, minutes, month], i) => `<a class="row ${numbered ? (i < 3 ? "high" : "") : "plain"}" href="${esc(topicUrl(month, title))}">
       ${numbered ? `<i>${i + 1}</i>` : ""}<span class="name">${esc(title)}</span><small>${lengthText(minutes)}</small></a>`
     )
     .join("");
@@ -283,18 +288,6 @@ async function showRanking(token, wanted) {
 
 /* ---------- front page ---------- */
 
-const seal = (tag) => `<b class="seal ${tag === "新" ? "new" : ""}">${esc(tag)}</b>`;
-
-/** A small line of the rank over some boards. It breaks where the topic was off the board. */
-function spark(snaps, seen) {
-  const ranks = new Map(seen.map((s) => [s.snap, s.rank]));
-  if (snaps.filter((s) => ranks.has(s)).length < 3) return "";
-  const from = ms(snaps[0].time);
-  const length = ms(snaps[snaps.length - 1].time) - from;
-  const path = coursePath(snaps, ranks, (t) => (100 * (ms(t) - from)) / length, (rank) => 2 + (26 * Math.min(rank, 50)) / 50, 30);
-  return `<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">${path}</svg>`;
-}
-
 async function showHome(token) {
   const months = await getMonths();
   const month = await getMonth(months[months.length - 1]);
@@ -303,11 +296,23 @@ async function showHome(token) {
   const board = boardOf(month, snap);
   const top = board.filter((b) => b.rank).slice(0, 5);
   const rest = board.filter((b) => !top.includes(b));
-  const lately = month.snaps.filter((s) => ms(snap.time) - ms(s.time) <= 864e5);
+  // On the first of a month, the day before is in another file.
+  const around = snap.time.slice(8, 10) === "01" && months.length > 1 ? [await getMonth(months[months.length - 2]), month] : [month];
+  if (token !== view) return;
+  const lately = around.flatMap((m) => m.snaps).filter((s) => ms(snap.time) - ms(s.time) <= DAY);
+  const seenLately = (title) => around.flatMap((m) => m.topics.get(title) || []).filter((s) => lately.includes(s.snap));
+  const reach = reaches(lately);
+  const stay = (b) => {
+    const seen = seenLately(b.title);
+    if (seen.length < 2) return "刚上榜";
+    const time = seen.reduce((sum, s) => sum + reach.get(s.snap)[1] - (s.later ? ms(s.snap.time) : reach.get(s.snap)[0]), 0);
+    const best = Math.min(...seen.map((s) => s.rank || Infinity));
+    return `近一天在榜${lengthText(time / 60e3)}${best < b.rank ? `，最高第 ${best}` : ""}`;
+  };
   const url = (title) => esc(topicUrl(month.month, title));
   const heat = (b) => `<span data-heat="${esc(b.title)}" data-label="热度 "></span>`;
   const [lead, ...second] = top;
-  const recent = lead ? month.topics.get(lead.title).filter((s) => lately.includes(s.snap)) : [];
+  const recent = lead ? seenLately(lead.title) : [];
 
   main.innerHTML = `<div class="wrap">
     <div class="front">
@@ -323,8 +328,8 @@ async function showHome(token) {
       <div class="second">${second
         .map(
           (b) => `<a href="${url(b.title)}"><i>${b.rank}</i><div><h3>${headline(b.title)}</h3>
-          <p class="facts dim"><span>${changeOf(month, snap, b.title, b.rank)}</span>${heat(b)}</p>
-          <p class="excerpt" data-excerpt="${esc(b.title)}" data-length="46"></p></div>${spark(lately, month.topics.get(b.title))}</a>`
+          <p class="facts dim"><span>${changeOf(month, snap, b.title, b.rank).replace("新", "")}</span>${heat(b)}<span>${stay(b)}</span></p>
+          <p class="excerpt" data-excerpt="${esc(b.title)}" data-length="46"></p></div></a>`
         )
         .join("")}</div>
     </div></div>
@@ -341,7 +346,7 @@ async function showHome(token) {
   top.forEach(async ({ title }) => {
     const posts = await getPosts(snap, title).catch(() => []);
     if (token !== view) return;
-    const best = group(posts).find((p) => plain(p.text).length > 20);
+    const best = group(posts).find((p) => plain(p.text).length > 20 && !p.notes.includes("推广"));
     const el = [...main.querySelectorAll("[data-excerpt]")].find((e) => e.dataset.excerpt === title);
     if (!best || !el) return;
     const text = best.text
