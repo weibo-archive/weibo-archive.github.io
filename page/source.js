@@ -166,18 +166,22 @@ export async function getBoardDetails(snap) {
 const boardFiles = (snaps) => [...new Set(snaps.filter((s) => s.repo).map((s) => `${NEW(s.repo)}/boards/${dayOf(s)}.jsonl`))];
 
 /**
- * Every topic on these boards, once: Map(title => { month, best, times }), with the last
- * month it is filed under, its best rank (0 if only pinned) and how many boards had it.
- * The index has only one board an hour, so the new format is read in full for the ranks.
+ * What was on these boards. The index has only one board an hour, so the new format
+ * is read in full for the ranks.
+ * listed: Map(title => { month, best, times }) every topic once, with the last month it is
+ *         filed under, its best rank (0 if only pinned) and how many boards had it
+ * firsts: [{ time, title }] what was in first place on each board, oldest first
  */
 export async function getListed(months, snaps) {
   const listed = new Map();
+  const firsts = new Map(snaps.map((s) => [s.time, null]));
   const better = (a, b) => (a && b ? Math.min(a, b) : a || b);
   const wanted = new Set(snaps);
   for (const { month, topics } of months)
     for (const [title, all] of topics) {
       const seen = all.filter((s) => wanted.has(s.snap));
       if (!seen.length) continue;
+      for (const s of seen) if (s.rank === 1 && !s.later) firsts.set(s.snap.time, title);
       const known = listed.get(title);
       listed.set(title, {
         month,
@@ -188,14 +192,16 @@ export async function getListed(months, snaps) {
   // Without a file there is still what the index has.
   const boards = (await Promise.all(boardFiles(snaps).map((file) => getLines(file).catch(() => [])))).flat();
   const [from, to] = [snaps[0].time, snaps[snaps.length - 1].time];
-  for (const { at, hot = [] } of boards) {
-    if (at.slice(0, 16) < from || at.slice(0, 16) > to) continue;
+  for (const { at, hot } of boards) {
+    const time = at.slice(0, 16);
+    if (!hot || time < from || time > to) continue;
+    firsts.set(time, hot.find((t) => t.rank === 1 && !t.ad && !t.pinned)?.title);
     for (const { title, rank, pinned, ad } of hot) {
       const topic = !ad && !pinned && listed.get(title);
       if (topic) topic.best = better(topic.best, rank);
     }
   }
-  return listed;
+  return { listed, firsts: [...firsts].sort(([a], [b]) => (a < b ? -1 : 1)).map(([time, title]) => ({ time, title })) };
 }
 
 /**
