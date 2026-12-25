@@ -240,14 +240,15 @@ async function showRanking(token, wanted) {
 
 /* ---------- front page ---------- */
 
-/** Which topics stand together on the front page, by their best rank. */
+/** Which topics stand together on the front page, by their best rank. The largest group starts folded. */
 const GROUPS = [
   ["上过第一", (best) => best === 1],
   ["最高第 2 到 10", (best) => best > 1 && best <= 10],
   ["最高第 11 到 20", (best) => best > 10 && best <= 20],
-  ["最高第 21 到 50", (best) => best > 20],
+  ["最高第 21 到 50", (best) => best > 20, "fold"],
   ["只在置顶出现过", (best) => !best],
 ];
+let unfolded = false; // Stays so when coming back from a topic.
 
 async function showHome(token) {
   const months = await getMonths();
@@ -279,11 +280,16 @@ async function showHome(token) {
         : ""
     }
     <p class="about dim"><span>近一天上过热搜的共 ${listed.size} 个话题，灰色的已经下榜。</span><a class="act" href="${boardUrl(snap.time)}">只看 ${snap.time.slice(11, 16)} 的榜单</a></p>
-    ${GROUPS.map(([name, test]) => {
+    ${GROUPS.map(([name, test, fold]) => {
       const its = topics.filter((t) => test(t.best));
-      return its.length ? `<section class="group"><h2>${name}<span class="dim">${its.length}</span></h2><div>${its.map(link).join("")}</div></section>` : "";
+      if (!its.length) return "";
+      const head = `<h2>${name}<span class="dim">${its.length}</span>${fold ? '<span class="act"></span>' : ""}</h2>`;
+      const list = `<div>${its.map(link).join("")}</div>`;
+      return `<section class="group">${fold ? `<details ${unfolded ? "open" : ""}><summary>${head}</summary>${list}</details>` : head + list}</section>`;
     }).join("")}
     <section id="years" hidden></section></div>`;
+  const fold = main.querySelector(".group details");
+  if (fold) fold.ontoggle = () => (unfolded = fold.open);
   showYears(token, snap.time.slice(0, 10));
   if (!lead) return;
   const posts = await getPosts(snap, lead.title).catch(() => []);

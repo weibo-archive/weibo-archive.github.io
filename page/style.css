@@ -70,6 +70,11 @@ h2 .sort { margin-inline-start: auto; display: flex; gap: 16px; font-size: 15px;
 .group a { padding: 5px 0; font-size: 16px; line-height: 1.6; }
 .about + .group div { grid-template-columns: 1fr 1fr; gap: 0 56px; }
 .about + .group a { padding: 7px 0; font-size: 22px; font-weight: 900; line-height: 1.4; }
+.group summary { display: block; cursor: pointer; }
+.group summary::-webkit-details-marker { display: none; }
+.group summary .act { min-height: 0; margin-inline-start: auto; font-weight: 400; }
+.group summary .act::before { content: "展开"; }
+.group [open] summary .act::before { content: "收起"; }
 .gone { color: var(--dim); }
 #years a { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: baseline; padding: 6px 0; line-height: 1.6; }
 #years i { font-style: normal; color: var(--dim); }
