@@ -37,16 +37,6 @@ function notReady(error) {
 /** { snaps, topics, first, last }: how many are stored, and the times of the first and last board. */
 export const getStats = () => getJson(`${INDEX}/stats.json`);
 
-/**
- * Topics by how long they were on the board in a period: "week" for the last 7 days,
- * "2026" or "2026-12". { from, to, covered, topics: [[title, minutes, month], ...] },
- * where covered is the part of the time that boards were stored for, 0 to 1.
- */
-export const getLongest = (period) =>
-  period === "week"
-    ? getJson(`${INDEX}/longest/week.json`)
-    : getJson(`${INDEX}/longest/${period.slice(0, 4)}.json`).then((year) => year[period]);
-
 /** { "2021-09": [0, 0, 0, 5, ...] }: how many boards each day of a month has. */
 export const getDays = () => getJson(`${INDEX}/days.json`);
 
@@ -113,7 +103,7 @@ export async function getTitleFiles() {
 }
 const storedAs = ({ name, version }) => `${INDEX}/titles/${name}.json?${version}`;
 
-/** [{ month, titles, first, times, best }], newest month first. */
+/** [{ month, titles, first, best }], newest month first. */
 const titles = new Map();
 export function getTitles(file) {
   const key = storedAs(file);
@@ -137,9 +127,9 @@ async function readTitles(file, key) {
     if (data.version === file.version) store?.put(key, new Response(text)).catch(() => {});
   }
   return Object.entries(data.months)
-    .map(([month, { titles, first, times, best }]) => {
+    .map(([month, { titles, first, best }]) => {
       let at = Date.parse(`${month}-01T00:00+08:00`);
-      return { month, titles, times, best, first: first.map((minutes) => (at += minutes * 60e3)) };
+      return { month, titles, best, first: first.map((minutes) => (at += minutes * 60e3)) };
     })
     .reverse();
 }
@@ -168,8 +158,8 @@ const boardFiles = (snaps) => [...new Set(snaps.filter((s) => s.repo).map((s) =>
 /**
  * What was on these boards. The index has only one board an hour, so the new format
  * is read in full for the ranks.
- * listed: Map(title => { month, best, times }) every topic once, with the last month it is
- *         filed under, its best rank (0 if only pinned) and how many boards had it
+ * listed: Map(title => { month, best }) every topic once, with the last month it is
+ *         filed under and its best rank (0 if only pinned)
  * firsts: [{ time, title }] what was in first place on each board, oldest first
  */
 export async function getListed(months, snaps) {
@@ -186,7 +176,6 @@ export async function getListed(months, snaps) {
       listed.set(title, {
         month,
         best: seen.reduce((best, s) => better(best, s.rank), known?.best || 0),
-        times: seen.length + (known?.times || 0),
       });
     }
   // Without a file there is still what the index has.

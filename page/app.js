@@ -1,4 +1,4 @@
-import { boardOf, getBoardDetails, getCourse, getDays, getListed, getLongest, getMonth, getMonths, getPosts, getStats, getTitleFiles, getTitles, getYearsBefore, timeOf, weiboSearch } from "./source.js";
+import { boardOf, getBoardDetails, getCourse, getDays, getListed, getMonth, getMonths, getPosts, getStats, getTitleFiles, getTitles, getYearsBefore, timeOf, weiboSearch } from "./source.js";
 
 const main = document.getElementById("main");
 const searchBox = document.querySelector("#top input");
@@ -13,6 +13,11 @@ const timeText = (t) => `${+t.slice(5, 7)}月${+t.slice(8, 10)}日 ${t.slice(11,
 const monthText = (m) => `${+m.slice(0, 4)}年${+m.slice(5)}月`;
 const big = (n) => (n >= 1e4 ? `${+(n / 1e4).toFixed(n >= 1e6 ? 0 : 1)}万` : n);
 const rankText = (r) => (r ? `第 ${r}` : "置顶");
+const shortDay = (t) => `${+t.slice(5, 7)}月${+t.slice(8, 10)}日`;
+/** Boards are too far apart to tell the minute something happened. */
+const dayPart = (t) => ["凌晨", "上午", "下午", "晚上"][Math.floor(+t.slice(11, 13) / 6)];
+const HOUR = 3600e3;
+const DAY = 24 * HOUR;
 const bestText = (best) => (best ? `最高第 ${best}` : "曾置顶");
 const topicUrl = (month, title) => `#/t/${month}/${encodeURIComponent(title)}`;
 const boardUrl = (time, title) => `#/d/${time}${title ? `/${encodeURIComponent(title)}` : ""}`;
@@ -184,60 +189,6 @@ const feedHtml = (name) => `<h2>${name}<span class="dim" role="status"></span>
     <span class="sort"><button data-sort="read">按热度</button><button data-sort="time">按时间</button></span></h2>
   <div class="posts"></div>`;
 
-/* ---------- longest on the board ---------- */
-
-const HOUR = 3600e3;
-const lengthText = (minutes) =>
-  minutes < 60 ? "不到 1 小时" : minutes < 72 * 60 ? `约 ${Math.round(minutes / 60)} 小时` : `约 ${+(minutes / 1440).toFixed(1)} 天`;
-const periodText = (p) => (p.length > 4 ? monthText(p) : `${p}年`);
-const shortDay = (t) => `${+t.slice(5, 7)}月${+t.slice(8, 10)}日`;
-
-/** What the numbers cover and how far they can be trusted. */
-function coverText({ from, to, covered }) {
-  // A period ends at midnight, which is the day before for a reader.
-  const until = new Date(ms(to) - 1).toISOString();
-  const days = from.slice(0, 10) === until.slice(0, 10) ? shortDay(from) : `${shortDay(from)}至${shortDay(until)}`;
-  return `${days}，${
-    covered < 0.8 ? `其中只有约 ${Math.max(1, Math.round(covered * 100))}% 的时间存到了，实际可能更久` : "按估算的时长排，没存到的时段不算"
-  }`;
-}
-const longestRows = (topics) =>
-  topics
-    .map(
-      ([title, minutes, month], i) => `<a class="row ${i < 3 ? "high" : ""}" href="${esc(topicUrl(month, title))}">
-      <i>${i + 1}</i><span class="name">${esc(title)}</span><small>${lengthText(minutes)}</small></a>`
-    )
-    .join("");
-
-async function showRanking(token, wanted) {
-  const months = await getMonths();
-  if (token !== view) return;
-  const years = [...new Set(months.map((m) => m.slice(0, 4)))].reverse();
-  const period = wanted === "week" || months.includes(wanted) || years.includes(wanted) ? wanted : months[months.length - 1];
-  const year = period === "week" ? "" : period.slice(0, 4);
-  const link = (to, text) => `<a href="#/l/${to}" ${to === period ? 'aria-current="true"' : ""}>${text}</a>`;
-  const name = `${period === "week" ? "最近 7 天" : periodText(period)}在榜最久`;
-  document.title = `${name} - 微博热搜存档`;
-  main.innerHTML = `<div class="wrap">
-    <p class="years periods">${link("week", "最近 7 天")}${years.map((y) => `<a href="#/l/${y}" ${y === year ? 'aria-current="true"' : ""}>${y}</a>`).join("")}</p>
-    ${
-      year
-        ? `<p class="years months">${link(year, "全年")}${Array.from({ length: 12 }, (_, i) => {
-            const m = `${year}-${String(i + 1).padStart(2, "0")}`;
-            return months.includes(m) ? link(m, `${i + 1}月`) : `<span class="dim">${i + 1}月</span>`;
-          }).join("")}</p>`
-        : ""
-    }
-    <div class="ranking"><h1>${name}</h1><p class="cover dim">正在读取…</p><div class="columns"></div></div></div>`;
-  const box = main.querySelector(".ranking");
-  const data = await getLongest(period).catch((e) => {
-    throw e.message === "404" ? problem("排行还没有算好，请稍后再来。") : e;
-  });
-  if (token !== view) return;
-  box.querySelector(".cover").textContent = data?.topics.length ? coverText(data) : "这段时间没有数据。";
-  box.querySelector(".columns").innerHTML = longestRows(data?.topics || []);
-}
-
 /* ---------- front page ---------- */
 
 /** Which topics stand together on the front page, by their best rank. The largest group starts folded. */
@@ -248,8 +199,6 @@ const GROUPS = [
   ["只在置顶出现过", (best) => !best],
 ];
 let unfolded = false; // Stays so when coming back from a topic.
-
-const dayPart = (time) => ["凌晨", "上午", "下午", "晚上"][Math.floor(+time.slice(11, 13) / 6)];
 
 async function showHome(token) {
   const months = await getMonths();
@@ -266,7 +215,7 @@ async function showHome(token) {
   const since = new Map(); // When a topic was first seen in first place.
   for (const { time, title } of firsts) if (title && !since.has(title)) since.set(title, time);
   // By part of the day, for a board every half hour does not tell the minute. Newest first.
-  const parts = new Map();
+  const parts = new Map(now ? [["现在", [now]]] : []);
   for (const [title, time] of [...since].reverse()) {
     if (title === now) continue;
     const part = `${time.slice(0, 10) === snap.time.slice(0, 10) ? "" : "昨天"}${dayPart(time)}`;
@@ -276,17 +225,16 @@ async function showHome(token) {
     .map(([title, topic]) => ({ title, ...topic }))
     .filter((t) => !since.has(t.title))
     // What is still on the board comes first in its group.
-    .sort((a, b) => board.has(b.title) - board.has(a.title) || a.best - b.best || b.times - a.times);
+    .sort((a, b) => board.has(b.title) - board.has(a.title) || a.best - b.best);
   const link = (t) => `<a ${board.has(t.title) ? "" : 'class="gone"'} href="${esc(topicUrl(t.month, t.title))}">${headline(t.title)}</a>`;
 
   const to = (title) => esc(topicUrl(listed.get(title).month, title));
 
   // The day backwards by who was first, and then everything else, only by title.
   main.innerHTML = `<div class="wrap front">
-    ${now ? `<a class="lead" href="${to(now)}"><p class="dim">${dayText(snap.time)}${dayPart(snap.time)}　现在第一</p><h1>${headline(now)}</h1></a>` : ""}
     ${
       parts.size
-        ? `<section class="relay"><h2>近一天上过第一</h2>${[...parts]
+        ? `<section class="relay"><h2>近一天上过第一<span class="dim">存到${shortDay(snap.time)}${dayPart(snap.time)}</span></h2>${[...parts]
             .map(([part, titles]) => `<h3>${part}</h3><div>${titles.map((t) => `<a href="${to(t)}">${headline(t)}</a>`).join("")}</div>`)
             .join("")}</section>`
         : ""
@@ -344,9 +292,9 @@ async function showSearch(token, query, year, y) {
   let limit = limits.get(hash) || HITS_PER_PAGE;
   let done = 0;
 
-  const hitRow = ({ month, titles, first, times, best }, i) => `<a class="hit" href="${esc(topicUrl(month, titles[i]))}">
+  const hitRow = ({ month, titles, first, best }, i) => `<a class="hit" href="${esc(topicUrl(month, titles[i]))}">
     <span class="dim">${timeText(timeOf(first[i]))}</span><span class="name">${mark(titles[i])}</span>
-    <span class="dim">${times[i] > 1 ? `${times[i]} 次在榜，` : ""}${bestText(best[i])}</span></a>`;
+    <span class="dim">${bestText(best[i])}</span></a>`;
 
   // Adds what is not on the page yet, up to the limit.
   const draw = () => {
@@ -419,19 +367,17 @@ async function showSearch(token, query, year, y) {
 
 const SNAPS_PER_LOAD = 3;
 
-function lede(seen, snaps, heat) {
-  const first = seen[0].snap.time;
-  const last = seen[seen.length - 1].snap.time;
-  const best = seen.reduce((a, b) => (b.rank < a.rank ? b : a));
-  const heatText = heat ? `，最高热度 <b>${big(heat)}</b>` : "";
-  if (seen.length === 1)
-    return `${dayText(first)} ${first.slice(11)} 存档时在榜，排<b>${rankText(best.rank)}</b>${heatText}。只存到这一次。`;
-  // How often boards were stored in between tells how much may be missing.
-  const hours = (ms(last) - ms(first)) / 3600e3 / Math.max(1, snaps.length - 1);
-  return `${dayText(first)} ${first.slice(11)} 首次存到，${timeText(last)} 最后一次存到，其间 ${snaps.length} 次存档里有 <b>${seen.length} 次</b>在榜。
-    ${timeText(best.snap.time)} 排到最高的<b>${rankText(best.rank)}</b>${heatText}。${
-      hours > 2.5 ? `<span class="dim">当时平均 ${Math.round(hours)} 小时才存一次，中间的变化可能没有记到。</span>` : ""
-    }`;
+/** When a topic was listed and how high it got. Not for how long: too much is not stored to know. */
+function lede(seen, heat) {
+  const best = seen.reduce((a, b) => (b.rank < a.rank ? b : a)).snap.time;
+  const [first, last] = [seen[0].snap.time, seen[seen.length - 1].snap.time];
+  const oneYear = first.slice(0, 4) === last.slice(0, 4);
+  const day = oneYear ? shortDay : dayText;
+  const oneDay = first.slice(0, 10) === last.slice(0, 10);
+  const rank = Math.min(...seen.map((s) => s.rank));
+  return `${dayText(first)}${oneDay ? "" : `到${day(last)}之间`}上过热搜，${oneDay ? "" : day(best)}${dayPart(best)}排到最高的<b>${rankText(rank)}</b>${
+    heat ? `，最高热度 <b>${big(heat)}</b>` : ""
+  }。`;
 }
 
 /** Months around the one in the address, while the topic goes on, but not for years. */
@@ -487,16 +433,14 @@ async function showTopic(token, monthName, title) {
   const showCourse = (snaps, seen) => {
     const heat = Math.max(...seen.map((s) => s.heat || 0));
     const span = between(snaps, seen);
+    text.innerHTML = lede(seen, heat);
     if (ms(seen[seen.length - 1].snap.time) - ms(seen[0].snap.time) <= 48 * HOUR) {
-      text.innerHTML = lede(seen, span, heat);
       if (seen.length < 3) return; // The text says it all.
       course.innerHTML = '<svg class="chart" role="img" aria-label="排名随时间变化"></svg>';
       chart(course.firstElementChild, span, seen);
     } else {
       const days = daysOf(snaps, seen);
-      text.innerHTML = `${daysLede(days, seen, snaps, heat)}${
-        cut ? `<span class="dim">这里只算了${monthText(monthName)}和前后 ${MONTHS_AROUND} 个月，再早或再晚的没有算进来。</span>` : ""
-      }`;
+      if (cut) text.innerHTML += `<span class="dim">这里只看了${monthText(monthName)}和前后 ${MONTHS_AROUND} 个月，再早或再晚的没有算进来。</span>`;
       dayRows(course, days, snaps, monthName, (day) => {
         // Tall enough to be scrolled to before the posts are there.
         const section = main.querySelector(".feed");
@@ -582,12 +526,11 @@ function topicPosts(token, title, section) {
 
 /* ---------- a topic day by day ---------- */
 
-const DAY = 24 * HOUR;
 const dayName = (t) => new Date(t).toISOString().slice(0, 10);
 
 /**
  * The time each board speaks for: halfway to its neighbours, an hour to each side at
- * most, like in the index. What is left over was not stored.
+ * most. What is left over was not stored.
  */
 function reaches(snaps) {
   const times = snaps.map((s) => ms(s.time));
@@ -602,7 +545,7 @@ function reaches(snaps) {
   );
 }
 
-/** Days a topic was listed: [{ day, best, time, blocks: [{ from, to, rank, at }] }], times in minutes of the day. */
+/** Days a topic was listed: [{ day, best, blocks: [{ from, to, rank, at }] }], times in minutes of the day. */
 function daysOf(snaps, seen) {
   const reach = reaches(snaps);
   const days = new Map();
@@ -615,36 +558,13 @@ function daysOf(snaps, seen) {
       const block = { from: Math.max(0, from - start) / 60e3, to: Math.min(DAY, to - start) / 60e3, rank, at: snap.time };
       // But a day needs a board of its own.
       if (!days.has(day) && !snap.time.startsWith(day)) continue;
-      if (!days.has(day)) days.set(day, { day, best: { rank, at: snap.time }, time: 0, blocks: [] });
+      if (!days.has(day)) days.set(day, { day, best: { rank, at: snap.time }, blocks: [] });
       const known = days.get(day);
       known.blocks.push(block);
-      known.time += block.to - block.from;
       if (snap.time.startsWith(day) && rank < known.best.rank) known.best = { rank, at: snap.time };
     }
   }
   return [...days.values()];
-}
-
-function daysLede(days, seen, snaps, heat) {
-  const best = seen.reduce((a, b) => (b.rank < a.rank ? b : a));
-  const reach = reaches(snaps);
-  // A stay goes on until a board lacks the topic or too long nothing was stored.
-  let stay, longest = { length: 0 }, last;
-  for (const { snap } of seen) {
-    const [from, to] = reach.get(snap);
-    stay = last && from - last < 60e3 ? stay : { from: snap.time, start: from };
-    last = to;
-    stay.length = to - stay.start;
-    if (stay.length > longest.length) longest = stay;
-  }
-  const total = days.reduce((n, d) => n + d.time, 0);
-  const [from, to] = [days[0].day, days[days.length - 1].day];
-  const oneYear = from.slice(0, 4) === to.slice(0, 4);
-  const until = oneYear ? shortDay(to) : dayText(to);
-  const when = (t) => (oneYear ? timeText(t) : `${dayText(t)} ${t.slice(11)}`);
-  return `${dayText(from)}到${until}，有 <b>${days.length} 天</b>上过榜，加起来${lengthText(total)}。
-    ${when(best.snap.time)} 排到最高的<b>${rankText(best.rank)}</b>${heat ? `，最高热度 <b>${big(heat)}</b>` : ""}。
-    最长的一次从${when(longest.from)} 起，连续${lengthText(longest.length / 60e3)}。`;
 }
 
 /** One row a day, from midnight to midnight, and a word on the days in between. */
@@ -671,15 +591,13 @@ function dayRows(box, days, snaps, monthName, pick) {
       })
       .join("")}</svg>`;
   };
-  const facts = (d) => `<b>${d.best.rank ? `第 ${d.best.rank}` : "置顶"}</b><small>${lengthText(d.time)}</small>`;
-  const row = (d) => `<button class="day-row" data-day="${d.day}" aria-pressed="false" aria-label="${dayText(d.day)}，最高${rankText(d.best.rank)}，在榜${lengthText(d.time)}">
+  const facts = (d) => `<b>${d.best.rank ? `第 ${d.best.rank}` : "置顶"}</b>`;
+  const row = (d) => `<button class="day-row" data-day="${d.day}" aria-pressed="false" aria-label="${dayText(d.day)}，最高${rankText(d.best.rank)}">
     <span>${shortDay(d.day)}<small>${weekday(d.day).replace("星期", "周")}</small></span>${lane(d)}<span class="facts">${facts(d)}</span></button>`;
   const pause = (a, b) => {
     const count = Math.round((ms(b) - ms(a)) / DAY) - 1;
     if (count < 1) return "";
-    let without = 0;
-    for (let t = ms(a) + DAY; t < ms(b); t += DAY) if (!stored.has(dayName(t))) without++;
-    return `<p class="pause">${without === count ? `${count} 天没有存档` : `${count} 天没上榜${without ? `，其中 ${without} 天没有存档` : ""}`}</p>`;
+    return `<p class="pause">中间 ${count} 天没有存到</p>`;
   };
   const rows = (list) => list.map((d, i) => (i ? pause(list[i - 1].day, d.day) : "") + row(d)).join("");
 
@@ -693,10 +611,10 @@ function dayRows(box, days, snaps, monthName, pick) {
           .map((m) => {
             const its = days.filter((d) => d.day.startsWith(m));
             const best = Math.min(...its.map((d) => d.best.rank));
-            return `<details ${m === open ? "open" : ""}><summary><b>${monthText(m)}</b>${its.length} 天上榜，${bestText(best)}，${lengthText(its.reduce((n, d) => n + d.time, 0))}</summary>${rows(its)}</details>`;
+            return `<details ${m === open ? "open" : ""}><summary><b>${monthText(m)}</b>${bestText(best)}</summary>${rows(its)}</details>`;
           })
           .join("");
-  box.innerHTML = `<p class="dim key">一行是一天。红块越宽，在榜越久；越高，排名越靠前。灰底是没存到的时段。点一天看当天的微博。</p>
+  box.innerHTML = `<p class="dim key">一行是一天。红块越高，排名越靠前。灰底是没有存档的时段。点一天看当天的微博。</p>
     <div class="hours" aria-hidden="true"><span></span><div>${[0, 6, 12, 18, 24].map((h) => `<small style="left:${(100 * h) / 24}%">${h} 点</small>`).join("")}</div><span></span></div>${body}`;
 
   box.onclick = (e) => {
@@ -1013,7 +931,7 @@ async function showBoard(token, time, title) {
 //  #/                         front page
 //  #/s/<words>                search
 //  #/t/2026-12/<title>        a topic
-//  #/l/week, #/l/2026, #/l/2026-12  topics by time on the board
+//  #/l/...                    was a ranking by time on the board, now the front page
 //  #/d, #/d/2026, #/d/2026-12  the days of a year, with a month opened
 //  #/d/2026-12-24             a day, on the board of its evening
 //  #/d/2026-12-24T23:51       a board
@@ -1039,6 +957,7 @@ function go(hash) {
 
 async function route() {
   const token = ++view;
+  if (location.hash.startsWith("#/l")) history.replaceState(null, "", "#/");
   const hash = location.hash;
   const [, page = "", a, b] = hash.split("/");
   const decode = (s) => {
@@ -1062,13 +981,12 @@ async function route() {
   const word = page === "s" ? decode(a) || "" : "";
   if (document.activeElement !== searchBox) searchBox.value = word;
   document.querySelectorAll("[data-nav]").forEach((link) => {
-    if (link.dataset.nav === ({ d: "board", l: "ranking", "": "home" }[page])) link.setAttribute("aria-current", "page");
+    if (link.dataset.nav === ({ d: "board", "": "home" }[page])) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
   try {
     if (page === "s" && word) await showSearch(token, word, /^\d{4}$/.test(b) ? b : "", y);
     else if (page === "t" && b) await showTopic(token, a, decode(b));
-    else if (page === "l") await showRanking(token, a || "");
     else if (page === "d") {
       await showBoard(token, a || "", decode(b));
       if (onClock && token === view) main.querySelector(".track")?.focus({ preventScroll: true });
