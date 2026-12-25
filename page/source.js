@@ -6,17 +6,26 @@ const INDEX = `${RAW}/weibo-archive/data-2027/index`; // derived, see index_buil
 const OLD = `${RAW}/weibo-archive/data-2021-2026/main`; // whole snapshots, 2021 to 2026
 const NEW = (repo) => `${RAW}/weibo-archive/${repo}/main`; // data-2027 and later
 
+// The front page can be scrolled through all years, so what was not used for long is let go.
+const KEEP_FILES = 60;
+const KEEP_MONTHS = 8;
+function keep(map, key, value, most) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > most) map.delete(map.keys().next().value);
+  return value;
+}
+
 const cache = new Map();
 function get(url, parse) {
-  if (!cache.has(url)) {
-    const request = fetch(url).then(async (r) => {
-      if (!r.ok) throw new Error(`${r.status}`);
-      return parse(await r.text());
-    });
-    request.catch(() => cache.delete(url));
-    cache.set(url, request);
-  }
-  return cache.get(url);
+  const known = cache.get(url);
+  if (known) return keep(cache, url, known, KEEP_FILES);
+  const request = fetch(url).then(async (r) => {
+    if (!r.ok) throw new Error(`${r.status}`);
+    return parse(await r.text());
+  });
+  request.catch(() => cache.delete(url));
+  return keep(cache, url, request, KEEP_FILES);
 }
 const getJson = (url) => get(url, JSON.parse);
 const getLines = (url) =>
@@ -52,21 +61,21 @@ function readSnap(id) {
  */
 const months = new Map();
 export async function getMonth(month) {
-  if (!months.has(month)) {
-    const raw = await getJson(`${INDEX}/${month}.json`);
-    const snaps = raw.snaps.map(readSnap);
-    const topics = new Map();
-    for (const [title, flat] of Object.entries(raw.topics)) {
-      const seen = [];
-      for (let i = 0, snap = 0; i < flat.length; i += 2) {
-        snap += flat[i];
-        seen.push({ snap: snaps[snap], rank: flat[i + 1] % 100, later: flat[i + 1] >= 100 });
-      }
-      topics.set(title, seen);
+  if (months.has(month)) return keep(months, month, months.get(month), KEEP_MONTHS);
+  const url = `${INDEX}/${month}.json`;
+  const raw = await getJson(url);
+  cache.delete(url); // Kept below in a better shape.
+  const snaps = raw.snaps.map(readSnap);
+  const topics = new Map();
+  for (const [title, flat] of Object.entries(raw.topics)) {
+    const seen = [];
+    for (let i = 0, snap = 0; i < flat.length; i += 2) {
+      snap += flat[i];
+      seen.push({ snap: snaps[snap], rank: flat[i + 1] % 100, later: flat[i + 1] >= 100 });
     }
-    months.set(month, { month, snaps, topics });
+    topics.set(title, seen);
   }
-  return months.get(month);
+  return keep(months, month, { month, snaps, topics }, KEEP_MONTHS);
 }
 
 /* Titles for the search. A file only changes together with its version, so it is

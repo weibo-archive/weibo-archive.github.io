@@ -122,23 +122,35 @@ function feed(list) {
 /* ---------- topics of a day ---------- */
 
 const unfolded = new Set(); // Days with all topics open, to come back to them.
+const lists = new Map(); // Titles by day: { top, rest }, as far as the page has shown them.
+
+const titlesHtml = (day, titles) =>
+  `<div class="titles">${titles.map((t) => `<a href="${esc(topicUrl(day, t))}">${headline(t)}</a>`).join("")}</div>`;
+
 main.addEventListener(
   "toggle",
   ({ target }) => {
-    if (target.dataset.rest) unfolded[target.open ? "add" : "delete"](target.dataset.rest);
+    const day = target.dataset.rest;
+    if (!day) return;
+    unfolded[target.open ? "add" : "delete"](day);
+    if (target.open && !target.querySelector(".titles")) target.insertAdjacentHTML("beforeend", titlesHtml(day, lists.get(day).rest));
   },
   true
 );
 
-/** Every topic of a day: what was in the top ten, the newest first, and the rest on request. */
-async function topicsHtml(month, day) {
+/** Every topic of a day: what was in the top ten, the newest first, and the rest. */
+async function readDay(month, day) {
   const topics = [...(await getListed(month, day))].map(([title, topic]) => ({ title, ...topic }));
-  const links = (some) =>
-    `<div class="titles">${some.map((t) => `<a href="${esc(topicUrl(day, t.title))}">${headline(t.title)}</a>`).join("")}</div>`;
   const top = topics.filter((t) => t.since).sort((a, b) => (a.since === b.since ? a.best - b.best : a.since < b.since ? 1 : -1));
   const rest = topics.filter((t) => !t.since).sort((a, b) => (a.best === b.best ? 0 : a.best - b.best));
-  return `${top.length ? links(top) : ""}${
-    rest.length ? `<details data-rest="${day}" ${unfolded.has(day) ? "open" : ""}><summary class="act"></summary>${links(rest)}</details>` : ""
+  lists.set(day, { top: top.map((t) => t.title), rest: rest.map((t) => t.title) });
+}
+
+function dayHtml(day) {
+  const { top, rest } = lists.get(day);
+  const open = unfolded.has(day);
+  return `${top.length ? titlesHtml(day, top) : ""}${
+    rest.length ? `<details data-rest="${day}" ${open ? "open" : ""}><summary class="act"></summary>${open ? titlesHtml(day, rest) : ""}</details>` : ""
   }`;
 }
 
@@ -152,50 +164,98 @@ function dayTitle(day) {
 }
 
 const DAYS_PER_LOAD = 3;
-let daysShown = 0;
+const AHEAD = 2500; // How far below the screen, in pixels, the next days are made ready.
+let home = null; // What was loaded, to come back to it.
 
-/** The last days, one below the other. Going back to it shows as many as there were. */
+/** All days, one below the other, loaded as the reader gets there. */
 async function showHome(token, back) {
-  const months = [...(await getMonths())].reverse();
-  const queue = []; // Days of the months read so far, newest first.
-  const take = async (count) => {
-    while (queue.length < count && months.length) {
-      const month = await getMonth(months[0]);
-      months.shift();
-      queue.push(...daysOf(month).reverse().map((day) => ({ month, day })));
-    }
-    const some = queue.slice(0, count);
-    const lists = await Promise.all(some.map(({ month, day }) => topicsHtml(month, day)));
-    queue.splice(0, count);
-    return some
-      .map(({ day }, i) => lists[i] && `<section class="one-day"><h2><a href="${dayUrl(day)}">${dayTitle(day)}</a></h2><div>${lists[i]}</div></section>`)
-      .join("");
-  };
-  const count = Math.max(DAYS_PER_LOAD, back ? daysShown : 0);
-  const html = await take(count);
-  if (token !== view) return;
-  daysShown = count;
-  main.innerHTML = `<div class="wrap front">${html}<div class="next"></div></div>`;
+  if (!back || !home) {
+    const months = [...(await getMonths())].reverse();
+    // days: those on the page, queue: the next ones, months: not read yet. All newest first.
+    const fresh = { days: [], queue: [], months };
+    await loadDays(fresh);
+    if (token !== view) return;
+    home = fresh;
+  }
+  const { days } = home;
+  main.innerHTML = '<div class="wrap front"><div class="next"></div></div>';
   const next = main.querySelector(".next");
-  const offer = () => {
-    next.innerHTML = queue.length || months.length ? '<button class="more">看更早</button>' : "";
-    if (next.firstElementChild) next.firstElementChild.onclick = more;
+
+  // Years of topics are too much to keep on the page. Days far from the screen are
+  // emptied, at the same height, and filled again when they come near.
+  const near = new IntersectionObserver(
+    (entries) => {
+      for (const { target, isIntersecting } of entries) {
+        const day = days[target.dataset.at];
+        if (isIntersecting === !day.height) continue;
+        if (isIntersecting) fill(target, day);
+        else {
+          day.height = target.offsetHeight;
+          target.style.height = `${day.height}px`;
+          target.lastElementChild.replaceChildren();
+        }
+      }
+    },
+    { rootMargin: `${1.2 * AHEAD}px 0px` }
+  );
+  const fill = (section, day) => {
+    section.lastElementChild.innerHTML = dayHtml(day.day);
+    section.style.height = "";
+    day.height = 0;
   };
+  const add = (from) => {
+    days.slice(from).forEach((day, i) => {
+      next.insertAdjacentHTML("beforebegin", `<section class="one-day" data-at="${from + i}"><h2><a href="${dayUrl(day.day)}">${dayTitle(day.day)}</a></h2><div></div></section>`);
+      const section = next.previousElementSibling;
+      if (day.height) section.style.height = `${day.height}px`;
+      else fill(section, day);
+      near.observe(section);
+    });
+  };
+  add(0);
+
+  let busy = false;
   const more = async () => {
-    next.innerHTML = '<p class="note">正在读取…</p>';
+    if (busy) return;
+    busy = true;
     try {
-      const html = await take(DAYS_PER_LOAD);
-      if (token !== view) return;
-      daysShown += DAYS_PER_LOAD;
-      next.insertAdjacentHTML("beforebegin", html);
-      offer();
+      while (token === view && next.getBoundingClientRect().top < innerHeight + AHEAD) {
+        if (!home.queue.length && !home.months.length) {
+          next.innerHTML = `<p class="note">${dayText(days[days.length - 1].day)}开始存档，更早的没有了。</p>`;
+          return; // And stays busy, there is nothing more to do.
+        }
+        next.innerHTML = '<p class="note">正在读取更早的热搜…</p>';
+        const count = days.length;
+        await loadDays(home);
+        if (token !== view) return;
+        add(count);
+        // Lets the page react between two loads.
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+      busy = false;
     } catch (e) {
       if (token !== view) return;
       next.innerHTML = failed(e);
-      next.querySelector("[data-again]").onclick = more;
+      next.querySelector("[data-again]").onclick = () => {
+        busy = false;
+        more();
+      };
     }
   };
-  offer();
+  new IntersectionObserver(([{ isIntersecting }]) => isIntersecting && more(), { rootMargin: `${AHEAD}px 0px` }).observe(next);
+}
+
+/** Moves the next days from the queue to those on the page. After an error nothing is lost. */
+async function loadDays({ days, queue, months }) {
+  while (queue.length < DAYS_PER_LOAD && months.length) {
+    const month = await getMonth(months[0]);
+    months.shift();
+    queue.push(...daysOf(month).reverse().map((day) => ({ month: month.month, day })));
+  }
+  const some = queue.slice(0, DAYS_PER_LOAD);
+  await Promise.all(some.map(async ({ month, day }) => readDay(await getMonth(month), day)));
+  queue.splice(0, some.length);
+  days.push(...some.map(({ day }) => ({ day, height: 0 })).filter(({ day }) => lists.get(day).top.length + lists.get(day).rest.length));
 }
 
 async function showDay(token, wanted) {
@@ -204,7 +264,7 @@ async function showDay(token, wanted) {
   const month = await getMonth(name);
   const days = daysOf(month);
   const day = days.filter((d) => d <= wanted).pop() || days[0];
-  const html = await topicsHtml(month, day);
+  await readDay(month, day);
   if (token !== view) return;
   document.title = `${dayText(day)} - 微博热搜存档`;
   // Going a day back from the first one of a month leads to the last one of the month before.
@@ -218,7 +278,7 @@ async function showDay(token, wanted) {
       <button aria-label="后一天" ${after ? "" : "disabled"}>›</button>
     </div>
     <p class="other">${day === wanted ? "" : `<span class="dim" role="status">${dayText(wanted)}没有存档，先看这一天。</span>`}<a class="act" href="${dayUrl(name)}">选别的日子</a></p>
-    ${html}</div>`;
+    ${dayHtml(day)}</div>`;
   const [back, next] = main.querySelectorAll(".day button");
   const turn = async (to, edge) => go(dayUrl(to.length > 7 ? to : (await getMonth(to)).snaps.at(edge).time.slice(0, 10)));
   back.onclick = () => turn(before, -1);
@@ -640,6 +700,7 @@ async function route() {
   here = null;
 
   document.title = "微博热搜存档";
+  document.body.classList.toggle("endless", !["s", "t", "d"].includes(page));
   const word = page === "s" ? decode(a) || "" : "";
   if (document.activeElement !== searchBox) searchBox.value = word;
   document.querySelectorAll("[data-nav]").forEach((link) => {
