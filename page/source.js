@@ -140,34 +140,53 @@ const dayOf = (snap) => snap.time.slice(0, 10);
 const boardFiles = (snaps) => [...new Set(snaps.filter((s) => s.repo).map((s) => `${NEW(s.repo)}/boards/${dayOf(s)}.jsonl`))];
 
 /**
- * What was on the boards of a day: Map(title => { best, since }), its best rank (Infinity
- * if only pinned) and the time it was first seen in the top ten, if ever. The index has
- * only one board an hour, so the new format is read in full for the ranks.
+ * What was on the boards of a day, the hottest first: [{ title, best }], with the best
+ * rank, Infinity if only pinned. Boards of 2021 to 2026 have no heat, there the best
+ * rank counts, and then on how many boards a topic was.
  */
 export async function getListed({ snaps, topics }, day) {
   const listed = new Map();
   for (const [title, all] of topics) {
     const seen = all.filter((s) => dayOf(s.snap) === day);
     if (!seen.length) continue;
-    const high = seen.filter((s) => s.rank && s.rank <= 10);
     listed.set(title, {
+      title,
       best: Math.min(...seen.filter((s) => s.rank).map((s) => s.rank), Infinity),
-      // What came up later in the hour has no time of its own.
-      since: (high.find((s) => !s.later) || high[0])?.snap.time,
+      boards: seen.length,
+      heat: 0,
+      high: Infinity, // The best rank among the boards with heat.
     });
   }
+  // The index has only one board an hour and no heat, so the new format is read in full.
   // Without a file there is still what the index has.
   const files = boardFiles(snaps.filter((s) => dayOf(s) === day));
   const boards = (await Promise.all(files.map((file) => getLines(file).catch(() => [])))).flat();
-  for (const { at, hot } of boards)
-    for (const { title, rank, pinned, ad } of hot || []) {
-      const topic = !ad && !pinned && listed.get(title);
+  const heats = new Map(); // By rank, over the day.
+  const ads = new Set();
+  for (const { hot } of boards)
+    for (const { title, rank, heat, pinned, ad } of hot || []) {
+      if (ad) ads.add(title);
+      if (ad || pinned) continue;
+      if (heat) heats.set(rank, [...(heats.get(rank) || []), heat]);
+      const topic = listed.get(title);
       if (!topic) continue;
-      topic.best = Math.min(topic.best, rank);
-      const time = at.slice(0, 16);
-      if (rank <= 10 && !(topic.since < time)) topic.since = time;
+      topic.high = Math.min(topic.high, rank);
+      topic.heat = Math.max(topic.heat, heat || 0);
     }
-  return listed;
+  // On the day the crawlers changed some topics did best on an old board. They take the
+  // place that this rank usually has that day.
+  const usual = (rank) => {
+    const known = (heats.get(rank) || [0]).sort((a, b) => a - b);
+    return known[known.length >> 1];
+  };
+  for (const topic of listed.values()) {
+    // Old boards rank an advertisement by where it was put.
+    if (!topic.heat && ads.has(topic.title)) topic.best = Infinity;
+    if (topic.best < topic.high) topic.heat = Math.max(topic.heat, usual(topic.best));
+    topic.best = Math.min(topic.best, topic.high);
+  }
+  const byRank = (a, b) => (a.best === b.best ? 0 : a.best - b.best);
+  return [...listed.values()].sort((a, b) => b.heat - a.heat || byRank(a, b) || b.boards - a.boards);
 }
 
 /**

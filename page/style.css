@@ -54,14 +54,17 @@ h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; font-si
 h2 .dim { font-weight: 400; }
 .dateline { text-align: center; text-wrap: balance; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
 
-/* Front page and a day: what was in the top ten, and the rest on request */
+/* Front page and a day: the hottest topics, and all others */
 .front a:not(.act) { text-decoration: none; }
 .one-day { contain: content; display: grid; grid-template-columns: 7em minmax(0, 1fr); padding: 24px 0 26px; border-bottom: 1px solid var(--line); }
 .one-day h2 { position: sticky; top: 0; align-self: start; padding: 5px 0; border: 0; font-size: 20px; line-height: 1.5; }
 .one-day h2 span { display: block; font-size: 15px; font-weight: 400; color: var(--dim); }
 .titles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 36px; }
 .titles > a { padding: 6px 0; font-size: 17px; line-height: 1.6; }
-.other + .titles { padding-top: 14px; }
+.titles.first { grid: repeat(5, auto) / auto-flow 1fr; counter-reset: place; }
+.titles.first a { position: relative; padding-inline-start: 2em; counter-increment: place; }
+.titles.first a::before { content: counter(place); position: absolute; inset-inline-start: 0; color: var(--dim); }
+.other + .titles { padding-block: 14px 18px; }
 .front summary { width: fit-content; padding: 9px 0; cursor: pointer; }
 .front summary::-webkit-details-marker { display: none; }
 .front summary { list-style: none; }
@@ -141,6 +144,7 @@ summary.more::-webkit-details-marker { display: none; }
   #top .home { order: -2; font-size: 21px; padding: 4px 8px 6px 10px; }
   #top form { order: -1; }
   #top nav { flex: 0 0 100%; gap: 24px; }
+  .titles.first { grid: auto / 1fr; }
   .one-day, .titles { grid-template-columns: 1fr; }
   .one-day { padding: 8px 0 14px; }
   .one-day h2 { padding: 8px 0; background: var(--bg); }

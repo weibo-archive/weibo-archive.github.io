@@ -122,10 +122,13 @@ function feed(list) {
 /* ---------- topics of a day ---------- */
 
 const unfolded = new Set(); // Days with all topics open, to come back to them.
-const lists = new Map(); // Titles by day: { top, rest }, as far as the page has shown them.
+const lists = new Map(); // Titles by day, the hottest first, as far as the page has shown them.
+const SHOWN = 10; // How many of them are there at once on the front page.
 
-const titlesHtml = (day, titles) =>
-  `<div class="titles">${titles.map((t) => `<a href="${esc(topicUrl(day, t))}">${headline(t)}</a>`).join("")}</div>`;
+const titlesHtml = (day, titles, name = "") =>
+  `<div class="titles ${name}">${titles.map((t) => `<a href="${esc(topicUrl(day, t))}">${headline(t)}</a>`).join("")}</div>`;
+const topHtml = (day) => titlesHtml(day, lists.get(day).slice(0, SHOWN), "first");
+const restHtml = (day) => titlesHtml(day, lists.get(day).slice(SHOWN));
 
 main.addEventListener(
   "toggle",
@@ -133,24 +136,20 @@ main.addEventListener(
     const day = target.dataset.rest;
     if (!day) return;
     unfolded[target.open ? "add" : "delete"](day);
-    if (target.open && !target.querySelector(".titles")) target.insertAdjacentHTML("beforeend", titlesHtml(day, lists.get(day).rest));
+    if (target.open && !target.querySelector(".titles")) target.insertAdjacentHTML("beforeend", restHtml(day));
   },
   true
 );
 
-/** Every topic of a day: what was in the top ten, the newest first, and the rest. */
-async function readDay(month, day) {
-  const topics = [...(await getListed(month, day))].map(([title, topic]) => ({ title, ...topic }));
-  const top = topics.filter((t) => t.since).sort((a, b) => (a.since === b.since ? a.best - b.best : a.since < b.since ? 1 : -1));
-  const rest = topics.filter((t) => !t.since).sort((a, b) => (a.best === b.best ? 0 : a.best - b.best));
-  lists.set(day, { top: top.map((t) => t.title), rest: rest.map((t) => t.title) });
-}
+const readDay = async (month, day) => lists.set(day, (await getListed(month, day)).map((t) => t.title));
 
+/** A day on the front page: the hottest topics, and all others on request. */
 function dayHtml(day) {
-  const { top, rest } = lists.get(day);
   const open = unfolded.has(day);
-  return `${top.length ? titlesHtml(day, top) : ""}${
-    rest.length ? `<details data-rest="${day}" ${open ? "open" : ""}><summary class="act"></summary>${open ? titlesHtml(day, rest) : ""}</details>` : ""
+  return `${topHtml(day)}${
+    lists.get(day).length > SHOWN
+      ? `<details data-rest="${day}" ${open ? "open" : ""}><summary class="act"></summary>${open ? restHtml(day) : ""}</details>`
+      : ""
   }`;
 }
 
@@ -160,11 +159,13 @@ const daysOf = (month) => [...new Set(month.snaps.map((s) => s.time.slice(0, 10)
 function dayTitle(day) {
   const today = timeOf(Date.now()).slice(0, 10);
   const name = ["今天", "昨天", "前天"][(ms(today) - ms(day)) / DAY] || "";
-  return `${name ? `${name} ` : ""}<span>${day.slice(0, 4) === today.slice(0, 4) ? shortDay(day) : dayText(day)}</span>`;
+  const more = name ? shortDay(day) : day.slice(0, 4) === today.slice(0, 4) ? "" : `${day.slice(0, 4)}年`;
+  return `${name || shortDay(day)}${more ? ` <span>${more}</span>` : ""}`;
 }
 
-const DAYS_PER_LOAD = 3;
-const AHEAD = 2500; // How far below the screen, in pixels, the next days are made ready.
+const DAYS_AT_FIRST = 3; // As few as fill the screen, to be there soon.
+const DAYS_PER_LOAD = 6;
+const AHEAD = 2000; // How far below the screen, in pixels, the next days are made ready.
 let home = null; // What was loaded, to come back to it.
 
 /** All days, one below the other, loaded as the reader gets there. */
@@ -173,7 +174,7 @@ async function showHome(token, back) {
     const months = [...(await getMonths())].reverse();
     // days: those on the page, queue: the next ones, months: not read yet. All newest first.
     const fresh = { days: [], queue: [], months };
-    await loadDays(fresh);
+    await loadDays(fresh, DAYS_AT_FIRST);
     if (token !== view) return;
     home = fresh;
   }
@@ -226,7 +227,7 @@ async function showHome(token, back) {
         }
         next.innerHTML = '<p class="note">正在读取更早的热搜…</p>';
         const count = days.length;
-        await loadDays(home);
+        await loadDays(home, DAYS_PER_LOAD);
         if (token !== view) return;
         add(count);
         // Lets the page react between two loads.
@@ -250,16 +251,16 @@ async function showHome(token, back) {
 }
 
 /** Moves the next days from the queue to those on the page. After an error nothing is lost. */
-async function loadDays({ days, queue, months }) {
-  while (queue.length < DAYS_PER_LOAD && months.length) {
+async function loadDays({ days, queue, months }, count) {
+  while (queue.length < count && months.length) {
     const month = await getMonth(months[0]);
     months.shift();
     queue.push(...daysOf(month).reverse().map((day) => ({ month: month.month, day })));
   }
-  const some = queue.slice(0, DAYS_PER_LOAD);
+  const some = queue.slice(0, count);
   await Promise.all(some.map(async ({ month, day }) => readDay(await getMonth(month), day)));
   queue.splice(0, some.length);
-  days.push(...some.map(({ day }) => ({ day, height: 0 })).filter(({ day }) => lists.get(day).top.length + lists.get(day).rest.length));
+  days.push(...some.map(({ day }) => ({ day, height: 0 })).filter(({ day }) => lists.get(day).length));
 }
 
 async function showDay(token, wanted) {
@@ -282,7 +283,7 @@ async function showDay(token, wanted) {
       <button aria-label="后一天" ${after ? "" : "disabled"}>›</button>
     </div>
     <p class="other">${day === wanted ? "" : `<span class="dim" role="status">${dayText(wanted)}没有存档，先看这一天。</span>`}<a class="act" href="${dayUrl(name)}">选别的日子</a></p>
-    ${dayHtml(day)}</div>`;
+    ${topHtml(day)}${restHtml(day)}</div>`;
   const [back, next] = main.querySelectorAll(".day button");
   const turn = async (to, edge) => go(dayUrl(to.length > 7 ? to : (await getMonth(to)).snaps.at(edge).time.slice(0, 10)));
   back.onclick = () => turn(before, -1);
