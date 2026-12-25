@@ -53,21 +53,21 @@ h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; font-si
 h2 .dim { font-weight: 400; }
 .dateline { text-align: center; text-wrap: balance; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
 
-/* Front page and a day: what was in the top ten through the day, and the rest on request */
+/* Front page and a day: what was in the top ten, and the rest on request */
 .front a:not(.act) { text-decoration: none; }
-.front section { padding-top: 22px; }
-.front h2 { border-top: 0; padding: 6px 0; font-size: 19px; }
-.top { display: grid; grid-template-columns: 7em minmax(0, 1fr); }
-.top h2 { grid-column: 1 / -1; }
-.top h3, .top div { padding: 20px 0 24px; border-bottom: 1px solid var(--line); }
-.top h3 { padding-top: 26px; font-size: 16px; line-height: 1.6; font-weight: 400; color: var(--dim); }
-.top div, .rest div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 36px; }
-.rest div { padding-top: 14px; }
-.front div > a { padding: 6px 0; font-size: 17px; line-height: 1.6; }
-.top + .rest .more { border-top: 0; margin-top: 0; }
-.rest .more::before { content: "看全部"; }
-.rest[open] .more::before { content: "收起"; }
-.front div > a:hover, .hit:hover .name { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px; }
+.one-day { display: grid; grid-template-columns: 7em minmax(0, 1fr); padding: 24px 0 26px; border-bottom: 1px solid var(--line); }
+.one-day:has(+ .next) { border-bottom: 0; padding-bottom: 6px; }
+.one-day h2 { position: sticky; top: 0; align-self: start; padding: 5px 0; border: 0; font-size: 20px; line-height: 1.5; }
+.one-day h2 span { display: block; font-size: 15px; font-weight: 400; color: var(--dim); }
+.titles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 36px; }
+.titles > a { padding: 6px 0; font-size: 17px; line-height: 1.6; }
+.other + .titles { padding-top: 14px; }
+.front summary { width: fit-content; padding: 9px 0; cursor: pointer; }
+.front summary::-webkit-details-marker { display: none; }
+.front summary { list-style: none; }
+.front summary::before { content: "看全部"; }
+.front [open] > summary::before { content: "收起"; }
+.titles > a:hover, .one-day h2 a:hover, .hit:hover .name { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px; }
 
 /* The index is not there yet */
 .wait { max-width: 34em; margin: auto; padding: 64px 0 40px; text-align: center; }
@@ -141,9 +141,10 @@ summary.more::-webkit-details-marker { display: none; }
   #top .home { order: -2; font-size: 21px; padding: 4px 8px 6px 10px; }
   #top form { order: -1; }
   #top nav { flex: 0 0 100%; gap: 24px; }
-  .top, .top div, .rest div { grid-template-columns: 1fr; }
-  .top h3 { padding: 18px 0 4px; border: 0; }
-  .top div { padding: 0 0 16px; }
+  .one-day, .titles { grid-template-columns: 1fr; }
+  .one-day { padding: 8px 0 14px; }
+  .one-day h2 { padding: 8px 0; background: var(--bg); }
+  .one-day h2 span { display: inline; margin-inline-start: 4px; }
   .wrap > .years { gap: 0 13px; font-size: 17px; }
   .year-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 18px; }
   .month:not(.open) { cursor: pointer; }

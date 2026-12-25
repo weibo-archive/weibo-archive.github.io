@@ -131,42 +131,33 @@ const dayOf = (snap) => snap.time.slice(0, 10);
 const boardFiles = (snaps) => [...new Set(snaps.filter((s) => s.repo).map((s) => `${NEW(s.repo)}/boards/${dayOf(s)}.jsonl`))];
 
 /**
- * What was on these boards: Map(title => { day, best, since }), every topic once, with
- * the last day it was seen on, its best rank (0 if only pinned) and the time it was
- * first seen in the top ten, if ever. The index has only one board an hour, so the new
- * format is read in full for the ranks.
+ * What was on the boards of a day: Map(title => { best, since }), its best rank (Infinity
+ * if only pinned) and the time it was first seen in the top ten, if ever. The index has
+ * only one board an hour, so the new format is read in full for the ranks.
  */
-export async function getListed(months, snaps) {
+export async function getListed({ snaps, topics }, day) {
   const listed = new Map();
-  const better = (a, b) => (a && b ? Math.min(a, b) : a || b);
-  const earlier = (a, b) => (a && b ? (a < b ? a : b) : a || b);
-  const wanted = new Set(snaps);
-  for (const { topics } of months)
-    for (const [title, all] of topics) {
-      const seen = all.filter((s) => wanted.has(s.snap));
-      if (!seen.length) continue;
-      const high = seen.filter((s) => s.rank && s.rank <= 10);
-      const known = listed.get(title);
-      listed.set(title, {
-        day: dayOf(seen[seen.length - 1].snap),
-        best: seen.reduce((best, s) => better(best, s.rank), known?.best || 0),
-        // What came up later in the hour has no time of its own.
-        since: earlier(known?.since, (high.find((s) => !s.later) || high[0])?.snap.time),
-      });
-    }
+  for (const [title, all] of topics) {
+    const seen = all.filter((s) => dayOf(s.snap) === day);
+    if (!seen.length) continue;
+    const high = seen.filter((s) => s.rank && s.rank <= 10);
+    listed.set(title, {
+      best: Math.min(...seen.filter((s) => s.rank).map((s) => s.rank), Infinity),
+      // What came up later in the hour has no time of its own.
+      since: (high.find((s) => !s.later) || high[0])?.snap.time,
+    });
+  }
   // Without a file there is still what the index has.
-  const boards = (await Promise.all(boardFiles(snaps).map((file) => getLines(file).catch(() => [])))).flat();
-  const [from, to] = [snaps[0].time, snaps[snaps.length - 1].time];
-  for (const { at, hot } of boards) {
-    const time = at.slice(0, 16);
-    if (!hot || time < from || time > to) continue;
-    for (const { title, rank, pinned, ad } of hot) {
+  const files = boardFiles(snaps.filter((s) => dayOf(s) === day));
+  const boards = (await Promise.all(files.map((file) => getLines(file).catch(() => [])))).flat();
+  for (const { at, hot } of boards)
+    for (const { title, rank, pinned, ad } of hot || []) {
       const topic = !ad && !pinned && listed.get(title);
       if (!topic) continue;
-      topic.best = better(topic.best, rank);
-      if (rank <= 10) topic.since = earlier(topic.since, time);
+      topic.best = Math.min(topic.best, rank);
+      const time = at.slice(0, 16);
+      if (rank <= 10 && !(topic.since < time)) topic.since = time;
     }
-  }
   return listed;
 }
 

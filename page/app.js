@@ -14,8 +14,6 @@ const monthText = (m) => `${+m.slice(0, 4)}年${+m.slice(5)}月`;
 const big = (n) => (n >= 1e4 ? `${+(n / 1e4).toFixed(n >= 1e6 ? 0 : 1)}万` : n);
 const rankText = (r) => (r ? `第 ${r}` : "置顶");
 const shortDay = (t) => `${+t.slice(5, 7)}月${+t.slice(8, 10)}日`;
-/** Boards are too far apart to tell the minute something happened. */
-const dayPart = (t) => ["凌晨", "上午", "下午", "晚上"][Math.floor(+t.slice(11, 13) / 6)];
 const HOUR = 3600e3;
 const DAY = 24 * HOUR;
 const bestText = (best) => (best ? `最高第 ${best}` : "曾置顶");
@@ -123,62 +121,90 @@ function feed(list) {
 
 /* ---------- topics of a day ---------- */
 
-let unfolded = null; // The address of the page with all topics open, to come back to it.
+const unfolded = new Set(); // Days with all topics open, to come back to them.
+main.addEventListener(
+  "toggle",
+  ({ target }) => {
+    if (target.dataset.rest) unfolded[target.open ? "add" : "delete"](target.dataset.rest);
+  },
+  true
+);
 
-/**
- * Every topic on these boards: what was in the top ten, by the part of the day it got
- * there, and the rest on request. Boards are too far apart to tell the minute.
- */
-async function topicsHtml(months, snaps, name, partOf, newestFirst) {
-  const listed = await getListed(months, snaps);
-  const topics = [...listed].map(([title, topic]) => ({ title, ...topic }));
+/** Every topic of a day: what was in the top ten, the newest first, and the rest on request. */
+async function topicsHtml(month, day) {
+  const topics = [...(await getListed(month, day))].map(([title, topic]) => ({ title, ...topic }));
   const links = (some) =>
-    `<div>${some.map((t) => `<a href="${esc(topicUrl(t.day, t.title))}">${headline(t.title)}</a>`).join("")}</div>`;
-  const turn = newestFirst ? -1 : 1;
-  const top = topics
-    .filter((t) => t.since)
-    .sort((a, b) => (a.since === b.since ? a.best - b.best : a.since < b.since ? -turn : turn));
-  const rest = topics.filter((t) => !t.since).sort((a, b) => (a.best || 99) - (b.best || 99));
-  const parts = new Map();
-  for (const t of top) parts.set(partOf(t.since), [...(parts.get(partOf(t.since)) || []), t]);
-  return `${
-    top.length
-      ? `<section class="top"><h2>${name}</h2>${[...parts].map(([part, its]) => `<h3>${part}</h3>${links(its)}`).join("")}</section>`
-      : ""
-  }
-    ${rest.length ? `<details class="rest" ${unfolded === location.hash ? "open" : ""}><summary class="more"></summary>${links(rest)}</details>` : ""}`;
+    `<div class="titles">${some.map((t) => `<a href="${esc(topicUrl(day, t.title))}">${headline(t.title)}</a>`).join("")}</div>`;
+  const top = topics.filter((t) => t.since).sort((a, b) => (a.since === b.since ? a.best - b.best : a.since < b.since ? 1 : -1));
+  const rest = topics.filter((t) => !t.since).sort((a, b) => (a.best === b.best ? 0 : a.best - b.best));
+  return `${top.length ? links(top) : ""}${
+    rest.length ? `<details data-rest="${day}" ${unfolded.has(day) ? "open" : ""}><summary class="act"></summary>${links(rest)}</details>` : ""
+  }`;
 }
 
-function useFold() {
-  const fold = main.querySelector("details.rest");
-  const { hash } = location;
-  if (fold) fold.ontoggle = () => (unfolded = fold.open ? hash : null);
+const daysOf = (month) => [...new Set(month.snaps.map((s) => s.time.slice(0, 10)))];
+
+/** What a day is called on the front page, by the clock in Beijing. */
+function dayTitle(day) {
+  const today = timeOf(Date.now()).slice(0, 10);
+  const name = ["今天", "昨天", "前天"][(ms(today) - ms(day)) / DAY] || "";
+  return `${name ? `${name} ` : ""}<span>${day.slice(0, 4) === today.slice(0, 4) ? shortDay(day) : dayText(day)}</span>`;
 }
 
-async function showHome(token) {
-  const months = await getMonths();
-  const month = await getMonth(months[months.length - 1]);
-  const { time } = month.snaps[month.snaps.length - 1];
-  // A day back from the newest board, and not since midnight, or most would be gone in the morning.
-  const from = new Date(ms(time) - DAY).toISOString().slice(0, 16);
-  const before = from.slice(0, 7) < month.month && months[months.length - 2];
-  const around = [...(before ? [await getMonth(before)] : []), month];
-  const snaps = around.flatMap((m) => m.snaps).filter((s) => s.time > from);
-  const today = (t) => t.slice(0, 10) === time.slice(0, 10);
-  const partOf = (t) => `${today(t) ? "" : "昨天"}${dayPart(t)}`;
-  const html = await topicsHtml(around, snaps, "近一天上过前十", partOf, true);
+const DAYS_PER_LOAD = 3;
+let daysShown = 0;
+
+/** The last days, one below the other. Going back to it shows as many as there were. */
+async function showHome(token, back) {
+  const months = [...(await getMonths())].reverse();
+  const queue = []; // Days of the months read so far, newest first.
+  const take = async (count) => {
+    while (queue.length < count && months.length) {
+      const month = await getMonth(months[0]);
+      months.shift();
+      queue.push(...daysOf(month).reverse().map((day) => ({ month, day })));
+    }
+    const some = queue.slice(0, count);
+    const lists = await Promise.all(some.map(({ month, day }) => topicsHtml(month, day)));
+    queue.splice(0, count);
+    return some
+      .map(({ day }, i) => lists[i] && `<section class="one-day"><h2><a href="${dayUrl(day)}">${dayTitle(day)}</a></h2><div>${lists[i]}</div></section>`)
+      .join("");
+  };
+  const count = Math.max(DAYS_PER_LOAD, back ? daysShown : 0);
+  const html = await take(count);
   if (token !== view) return;
-  main.innerHTML = `<div class="wrap front">${html}</div>`;
-  useFold();
+  daysShown = count;
+  main.innerHTML = `<div class="wrap front">${html}<div class="next"></div></div>`;
+  const next = main.querySelector(".next");
+  const offer = () => {
+    next.innerHTML = queue.length || months.length ? '<button class="more">看更早</button>' : "";
+    if (next.firstElementChild) next.firstElementChild.onclick = more;
+  };
+  const more = async () => {
+    next.innerHTML = '<p class="note">正在读取…</p>';
+    try {
+      const html = await take(DAYS_PER_LOAD);
+      if (token !== view) return;
+      daysShown += DAYS_PER_LOAD;
+      next.insertAdjacentHTML("beforebegin", html);
+      offer();
+    } catch (e) {
+      if (token !== view) return;
+      next.innerHTML = failed(e);
+      next.querySelector("[data-again]").onclick = more;
+    }
+  };
+  offer();
 }
 
 async function showDay(token, wanted) {
   const months = await getMonths();
   const name = months.filter((m) => m <= wanted.slice(0, 7)).pop() || months[0];
   const month = await getMonth(name);
-  const days = [...new Set(month.snaps.map((s) => s.time.slice(0, 10)))];
+  const days = daysOf(month);
   const day = days.filter((d) => d <= wanted).pop() || days[0];
-  const html = await topicsHtml([month], month.snaps.filter((s) => s.time.startsWith(day)), "这天上过前十", dayPart);
+  const html = await topicsHtml(month, day);
   if (token !== view) return;
   document.title = `${dayText(day)} - 微博热搜存档`;
   // Going a day back from the first one of a month leads to the last one of the month before.
@@ -197,7 +223,6 @@ async function showDay(token, wanted) {
   const turn = async (to, edge) => go(dayUrl(to.length > 7 ? to : (await getMonth(to)).snaps.at(edge).time.slice(0, 10)));
   back.onclick = () => turn(before, -1);
   next.onclick = () => turn(after, 0);
-  useFold();
 }
 
 /* ---------- search ---------- */
@@ -627,7 +652,7 @@ async function route() {
     else if (page === "d") await (a?.length === 10 ? showDay(token, a) : showYear(token, a || ""));
     else {
       if (!main.childElementCount) main.innerHTML = '<p class="wrap note">正在读取最近的榜单…</p>';
-      await showHome(token);
+      await showHome(token, y > 0);
     }
   } catch (e) {
     if (token === view) main.innerHTML = `<div class="wrap">${failed(e)}</div>`;
