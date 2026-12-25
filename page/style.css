@@ -74,6 +74,7 @@ svg text { font-size: 13px; fill: var(--dim); }
 .post header { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; }
 .post .text { margin: 4px 0 8px; max-width: 44em; overflow-wrap: anywhere; white-space: pre-line; }
 .post .text.cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+.post blockquote { margin: 0 0 8px; padding: 8px 14px; background: var(--soft); border-radius: 8px; max-width: 48em; overflow-wrap: anywhere; white-space: pre-line; }
 .replies { list-style: none; margin-top: 10px; padding: 10px 14px; background: var(--soft); border-radius: 8px; font-size: 15px; max-width: 48em; overflow-wrap: anywhere; }
 .replies li + li { margin-top: 6px; }
 .more { display: block; width: 100%; min-height: 48px; margin-top: 16px; border: 2px solid var(--ink); border-radius: 8px; text-align: center; font-weight: 600; }

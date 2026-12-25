@@ -1,4 +1,4 @@
-import { boardOf, getMonth, getMonths, getPosts, weiboSearch } from "./source.js";
+import { boardOf, getBoardDetails, getCourse, getMonth, getMonths, getPosts, weiboSearch } from "./source.js";
 
 const main = document.getElementById("main");
 
@@ -30,7 +30,7 @@ function row(month, snap, { title, rank }, url, current) {
     else if (was.rank && was.rank < rank) change = `<small>↓${rank - was.rank}</small>`;
   }
   return `<a class="row ${rank > 0 && rank < 4 ? "high" : ""}" href="${esc(url)}" ${current ? "aria-current=true" : ""}>
-    <i>${rank || "顶"}</i><span>${esc(title)}</span>${change}</a>`;
+    <i>${rank || "顶"}</i><span data-title="${esc(title)}">${esc(title)}</span>${change}</a>`;
 }
 
 function postHtml(p) {
@@ -39,9 +39,12 @@ function postHtml(p) {
     <header><b>${esc(p.user)}</b><span class="dim">${timeText(p.time)}</span>${
       p.link ? `<a class="dim" href="${esc(p.link)}" target="_blank" rel="noreferrer">原微博</a>` : ""
     }</header>
+    ${p.notes.length ? `<p class="dim">${p.notes.map(esc).join("，")}</p>` : ""}
     <p class="text ${long ? "cut" : ""}">${esc(p.text)}</p>
     ${long ? '<button class="link" data-expand>展开全文</button>' : ""}
     ${p.pics ? `<p class="dim">配图 ${p.pics} 张，微博不允许在外站显示</p>` : ""}
+    ${p.video ? `<p class="dim">视频：${esc(p.video)}</p>` : ""}
+    ${p.quote ? `<blockquote><b>${esc(p.quote.user)}</b>：${esc(p.quote.text)}</blockquote>` : ""}
     <div class="dim">赞 ${big(p.likes)}　评论 ${big(p.comments)}　转发 ${big(p.reposts)}</div>
     ${p.replies.length ? repliesHtml(p.replies) : ""}
   </article>`;
@@ -49,7 +52,7 @@ function postHtml(p) {
 
 function repliesHtml(replies) {
   const item = (c) =>
-    `<li><b>${esc(c.user)}</b>：${esc(c.text)} <span class="dim">赞 ${big(c.likes)}</span></li>`;
+    `<li>${c.user ? `<b>${esc(c.user)}</b>：` : ""}${esc(c.text)} <span class="dim">赞 ${big(c.likes)}</span></li>`;
   const rest = replies.length - 3;
   return `<ul class="replies">${replies
     .map((c, i) => (i < 3 ? item(c) : item(c).replace("<li>", "<li hidden>")))
@@ -189,7 +192,9 @@ async function showTopic(token, monthName, title) {
   document.title = `${title} - 微博热搜存档`;
   const first = seen[0];
   const last = seen[seen.length - 1];
-  const best = seen.reduce((a, b) => (b.rank < a.rank ? b : a));
+  const higher = (a, b) => (b.rank < a.rank ? b : a);
+  const best = seen.reduce(higher);
+  const onBoard = seen.filter((s) => !s.later);
   const snaps = near.flatMap((m) => m.snaps);
   const span = snaps.slice(snaps.indexOf(first.snap), snaps.indexOf(last.snap) + 1);
 
@@ -200,26 +205,42 @@ async function showTopic(token, monthName, title) {
         <div><b>${seen.length} 次</b>存档时在榜</div>
         <div><b>${timeText(first.snap.time)}</b>首次存到</div>
         ${seen.length > 1 ? `<div><b>${timeText(last.snap.time)}</b>最后存到</div>` : ""}
+        <div id="heat" hidden></div>
       </div>
       <div class="links">
-        <a href="${esc(boardUrl(best.snap.time, title))}">看当时的榜单</a>
+        ${onBoard.length ? `<a href="${esc(boardUrl(onBoard.reduce(higher).snap.time, title))}">看当时的榜单</a>` : ""}
         <a href="${esc(weiboSearch(title))}" target="_blank" rel="noreferrer">去微博搜索</a>
         <button data-elsewhere>找其他月份的同名话题</button>
       </div>
     </div></div>
     <div class="wrap">
-      ${
-        seen.length > 1
-          ? '<section><h2>排名变化</h2><svg role="img" aria-label="排名随时间变化"></svg></section>'
-          : ""
-      }
+      <section id="course" hidden><h2>排名变化</h2><svg role="img" aria-label="排名随时间变化"></svg></section>
       <section><h2>微博<span class="dim" role="status"></span></h2><div id="posts"></div><div id="next"></div></section>
     </div>`;
   main.querySelector("[data-elsewhere]").onclick = () => {
     query = title;
     location.hash = "#/";
   };
-  if (seen.length > 1) chart(main.querySelector("svg"), span, seen);
+  const course = document.getElementById("course");
+  const show = (span, seen) => {
+    if (seen.length < 2) return;
+    course.hidden = false;
+    chart(course.querySelector("svg"), span, seen);
+  };
+  show(span, seen);
+  // Finer steps and the heat, where they were kept. The page is complete without.
+  getCourse(title, seen)
+    .then((fine) => {
+      if (!fine || token !== view) return;
+      const { snaps, seen } = fine;
+      show(snaps.slice(snaps.indexOf(seen[0].snap), snaps.indexOf(seen[seen.length - 1].snap) + 1), seen);
+      const top = Math.max(...seen.map((s) => s.heat || 0));
+      if (!top) return;
+      const heat = document.getElementById("heat");
+      heat.hidden = false;
+      heat.innerHTML = `<b>${big(top)}</b>最高热度`;
+    })
+    .catch(() => {});
 
   // The best, last and first snapshots come first, then the ones between.
   const queue = [...new Set([best, last, first, ...seen])].map((s) => s.snap);
@@ -265,7 +286,9 @@ async function showTopic(token, monthName, title) {
   await attempt();
 }
 
+const watching = new WeakMap();
 function chart(svg, span, seen) {
+  watching.get(svg)?.disconnect();
   const ms = (snap) => Date.parse(`${snap.time}Z`);
   const from = ms(span[0]);
   const length = Math.max(1, ms(span[span.length - 1]) - from);
@@ -296,7 +319,9 @@ function chart(svg, span, seen) {
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     svg.innerHTML = out;
   };
-  new ResizeObserver(draw).observe(svg);
+  const observer = new ResizeObserver(draw);
+  observer.observe(svg);
+  watching.set(svg, observer);
 }
 
 /* ---------- board by date ---------- */
@@ -349,6 +374,17 @@ async function showBoard(token, time, title) {
   main.querySelector('.times [aria-pressed="true"]').scrollIntoView({ block: "nearest", inline: "center" });
   if (listTop && innerWidth > 760) scrollTo(0, listTop);
   main.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => (location.hash = boardUrl(b.dataset.go))));
+
+  getBoardDetails(snap)
+    .then((details) => {
+      if (token !== view) return;
+      main.querySelectorAll(".list [data-title]").forEach((el) => {
+        const { heat, kind } = details.get(el.dataset.title) || {};
+        const text = [kind, heat && `热度 ${big(heat)}`].filter(Boolean).join(" ");
+        if (text) el.insertAdjacentHTML("beforeend", `<br><small>${esc(text)}</small>`);
+      });
+    })
+    .catch(() => {});
 
   const box = document.getElementById("posts");
   try {

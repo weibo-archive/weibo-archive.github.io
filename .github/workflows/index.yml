@@ -2,7 +2,8 @@ name: Index
 
 # Keeps the "index" branch of this repository up to date, which the web page
 # searches in. The branch is derived data: it always holds one commit and is
-# overwritten. The snapshots are only read from yetanothercheer/Archive.
+# overwritten. yetanothercheer/Archive and the data repositories are
+# only read. Add the new data repository to the list below every year.
 
 on:
   schedule:
@@ -38,7 +39,10 @@ jobs:
         # The first run reads the whole archive. If it runs out of time, what is
         # done is still pushed, and the next run goes on from there.
         timeout-minutes: 300
-        run: node index_builder/build_index.mjs https://github.com/yetanothercheer/Archive index
+        run: >
+          node index_builder/build_index.mjs index
+          https://github.com/yetanothercheer/Archive
+          https://github.com/weibo-archive/data-2027
       - name: Push
         if: ${{ !cancelled() && hashFiles('index/months.json') != '' }}
         env:
