@@ -1,4 +1,4 @@
-import { boardOf, getBoardDetails, getCourse, getDays, getListed, getMonth, getMonths, getPosts, getStats, getTitleFiles, getTitles, getYearsBefore, timeOf, weiboSearch } from "./source.js";
+import { getCourse, getDays, getListed, getMonth, getMonths, getPosts, getTitleFiles, getTitles, timeOf, weiboSearch } from "./source.js";
 
 const main = document.getElementById("main");
 const searchBox = document.querySelector("#top input");
@@ -19,8 +19,8 @@ const dayPart = (t) => ["凌晨", "上午", "下午", "晚上"][Math.floor(+t.sl
 const HOUR = 3600e3;
 const DAY = 24 * HOUR;
 const bestText = (best) => (best ? `最高第 ${best}` : "曾置顶");
-const topicUrl = (month, title) => `#/t/${month}/${encodeURIComponent(title)}`;
-const boardUrl = (time, title) => `#/d/${time}${title ? `/${encodeURIComponent(title)}` : ""}`;
+const topicUrl = (date, title) => `#/t/${date}/${encodeURIComponent(title)}`;
+const dayUrl = (date) => `#/d/${date}`;
 const failed = (e) => {
   console.error(e);
   return e.notReady
@@ -37,47 +37,6 @@ const headline = (title) =>
 // Each visit to a view gets a new token, so late answers of an old one are dropped.
 let view = 0;
 
-/* ---------- lists of topics ---------- */
-
-/** What changed since the board before. After a long gap nearly all is new, so it says nothing. */
-function changeOf(month, snap, title, rank) {
-  const before = month.snaps[month.snaps.indexOf(snap) - 1];
-  if (!before || ms(snap.time) - ms(before.time) > 2.5 * 3600e3) return "";
-  const seen = month.topics.get(title);
-  const was = seen.find((s) => s.snap === before);
-  if (!was) return seen[0].snap === snap ? "新" : "回榜";
-  if (!rank || !was.rank || was.rank === rank) return "";
-  return was.rank > rank ? `↑${was.rank - rank}` : `↓${rank - was.rank}`;
-}
-
-/** The mark after a title sticks to its last characters, so that it never has a line of its own. */
-function marked(title, mark) {
-  const letters = [...title];
-  const end = letters.splice(-2).join("");
-  return `<span><span class="name">${esc(letters.join(""))}</span><span class="end"><span class="name">${esc(end)}</span><small class="change">${mark}</small></span></span>`;
-}
-
-const row = (month, snap, { title, rank }, url, current) =>
-  `<a class="row ${rank > 0 && rank < 4 ? "high" : ""}" href="${esc(url)}" ${current ? 'aria-current="true"' : ""}>
-    <i>${rank || "顶"}</i>${marked(title, changeOf(month, snap, title, rank))}
-    <small data-heat="${esc(title)}"></small></a>`;
-
-const addHeat = (token, snap) =>
-  getBoardDetails(snap)
-    .then((details) => {
-      if (token !== view) return;
-      main.querySelectorAll("[data-heat]").forEach((el) => {
-        const { heat, tag } = details.get(el.dataset.heat) || {};
-        if (heat) el.textContent = `${el.dataset.label || ""}${big(heat)}`;
-        // One mark is enough: what Weibo stressed, or else how the rank changed.
-        const change = el.closest(".row")?.querySelector(".change");
-        if (!tag || !change) return;
-        if (tag !== "新") change.innerHTML = `<b class="seal">${esc(tag)}</b>`;
-        else if (!change.textContent) change.textContent = tag;
-      });
-    })
-    .catch(() => {});
-
 /* ---------- posts ---------- */
 
 const weight = (p) => p.likes + p.comments + p.reposts;
@@ -88,10 +47,8 @@ function group(posts) {
   const groups = new Map();
   for (const p of [...posts].sort((a, b) => weight(b) - weight(a))) {
     const body = plain(p.text).slice(0, 80);
-    const same = body.length > 20 && groups.get(body);
-    if (same) {
-      if (p.user !== same.user && !same.others.includes(p.user)) same.others.push(p.user);
-    } else groups.set(body.length > 20 ? body : p.key, { ...p, others: [] });
+    const key = body.length > 20 ? body : p.key;
+    if (!groups.has(key)) groups.set(key, p);
   }
   return [...groups.values()];
 }
@@ -105,24 +62,22 @@ const textHtml = (text) =>
 function postHtml(p, open) {
   const long = !open.has(p.key) && (p.text.length > 200 || p.text.split("\n").length > 7);
   const facts = [
-    timeText(p.time),
+    shortDay(p.time),
     p.likes && `赞 ${big(p.likes)}`,
     p.comments && `评论 ${big(p.comments)}`,
-    p.reposts && `转发 ${big(p.reposts)}`,
-    p.pics && `配图 ${p.pics} 张`,
-    p.video && (p.video.endsWith("的微博视频") ? "有视频" : `视频：${p.video}`),
-    ...p.notes,
+    p.pics && "有图",
+    p.video && "有视频",
+    p.ad && "推广",
   ].filter(Boolean);
   return `<article class="post" data-key="${esc(p.key)}">
-    <header><b>${esc(p.user)}</b>${p.about ? `<span class="dim">${esc(p.about)}</span>` : ""}</header>
+    <b>${esc(p.user)}</b>
     <p class="text ${long ? "cut" : ""}">${textHtml(p.text.replace(/\n\s*\n/g, "\n"))}</p>
     ${long ? '<button class="act" data-expand>展开全文</button>' : ""}
     ${p.truncated && p.link ? `<a class="act full" href="${esc(p.link)}" target="_blank" rel="noreferrer">只存到开头，去微博看全文</a>` : ""}
     ${p.quote ? `<blockquote><b>${esc(p.quote.user)}</b>：${esc(p.quote.text)}</blockquote>` : ""}
-    <p class="dim">${facts.map(esc).join("　")}${
+    <p class="dim">${facts.join("　")}${
       p.link ? `　<a href="${esc(p.link)}" target="_blank" rel="noreferrer">原微博</a>` : ""
     }</p>
-    ${p.others.length ? `<p class="dim">还有 ${p.others.length} 个账号发了同样的内容：${esc(p.others.slice(0, 5).join("、"))}${p.others.length > 5 ? " 等" : ""}</p>` : ""}
     ${repliesHtml(p.replies)}
   </article>`;
 }
@@ -138,32 +93,10 @@ function repliesHtml(replies) {
     .join("")}${rest > 0 ? `<li><button class="act" data-replies>还有 ${rest} 条热评</button></li>` : ""}</ul>`;
 }
 
-/** A list of posts that can be sorted. Returns a function that shows a new set of them. */
-let sort = "read";
-function feed(section) {
+/** Shows posts in a box, the most read first. Returns a function that shows a new set of them. */
+function feed(list) {
   const open = new Set(); // Posts the reader expanded, they stay so when more are loaded.
-  let posts = [];
-  const list = section.querySelector(".posts");
-  const buttons = section.querySelectorAll("[data-sort]");
-  const draw = () => {
-    buttons.forEach((b) => b.setAttribute("aria-pressed", b.dataset.sort === sort));
-    const all = group(posts);
-    if (sort === "time") {
-      all.sort((a, b) => (a.time < b.time ? -1 : 1));
-      list.innerHTML = all.map((p) => postHtml(p, open)).join("");
-      return;
-    }
-    // Most real-time results have no reaction at all. They are kept, out of the way.
-    let quiet = all.filter((p) => weight(p) < 10);
-    if (all.length - quiet.length < 3 || quiet.length < 3) quiet = [];
-    const wasOpen = list.querySelector(".quiet")?.open;
-    list.innerHTML =
-      all.filter((p) => !quiet.includes(p)).map((p) => postHtml(p, open)).join("") +
-      (quiet.length
-        ? `<details class="quiet" ${wasOpen ? "open" : ""}><summary>另有 ${quiet.length} 条几乎没人互动的微博</summary>${quiet.map((p) => postHtml(p, open)).join("")}</details>`
-        : "");
-  };
-  list.addEventListener("click", ({ target }) => {
+  list.onclick = ({ target }) => {
     if (target.matches("[data-expand]")) {
       open.add(target.closest(".post").dataset.key);
       target.previousElementSibling.classList.remove("cut");
@@ -172,95 +105,107 @@ function feed(section) {
       target.closest("ul").querySelectorAll("[hidden]").forEach((li) => (li.hidden = false));
       target.parentElement.remove();
     }
-  });
-  buttons.forEach(
-    (b) =>
-      (b.onclick = () => {
-        sort = b.dataset.sort;
-        draw();
-      })
-  );
-  return (next) => {
-    posts = next;
-    draw();
+  };
+  return (posts) => {
+    const all = group(posts);
+    // Most real-time results have no reaction at all. They are kept, out of the way.
+    let quiet = all.filter((p) => weight(p) < 10);
+    if (all.length - quiet.length < 3 || quiet.length < 3) quiet = [];
+    const wasOpen = list.querySelector(".quiet")?.open;
+    const html = (some) => some.map((p) => postHtml(p, open)).join("");
+    list.innerHTML =
+      html(all.filter((p) => !quiet.includes(p))) +
+      (quiet.length
+        ? `<details class="quiet" ${wasOpen ? "open" : ""}><summary>还有 ${quiet.length} 条没什么人看的微博</summary>${html(quiet)}</details>`
+        : "");
   };
 }
-const feedHtml = (name) => `<h2>${name}<span class="dim" role="status"></span>
-    <span class="sort"><button data-sort="read">按热度</button><button data-sort="time">按时间</button></span></h2>
-  <div class="posts"></div>`;
 
-/* ---------- front page ---------- */
+/* ---------- topics of a day ---------- */
 
-/** Which topics stand together on the front page, by their best rank. The largest group starts folded. */
-const GROUPS = [
-  ["最高第 2 到 10", (best) => best && best <= 10],
-  ["最高第 11 到 20", (best) => best > 10 && best <= 20],
-  ["最高第 21 到 50", (best) => best > 20, "fold"],
-  ["只在置顶出现过", (best) => !best],
-];
-let unfolded = false; // Stays so when coming back from a topic.
+let unfolded = null; // The address of the page with all topics open, to come back to it.
+
+/** Every topic on these boards: who was first, who was in the top ten, and the rest on request. */
+async function topicsHtml(months, snaps, firstTitle, partsOf) {
+  const { listed, firsts } = await getListed(months, snaps);
+  const since = new Map(); // When a topic was first seen in first place.
+  for (const { time, title } of firsts) if (title && !since.has(title)) since.set(title, time);
+  const links = (titles) =>
+    `<div>${titles.map((t) => `<a href="${esc(topicUrl(listed.get(t)?.day || snaps[0].time.slice(0, 10), t))}">${headline(t)}</a>`).join("")}</div>`;
+  const others = [...listed].filter(([title]) => !since.has(title)).sort(([, a], [, b]) => (a.best || 99) - (b.best || 99));
+  const top = others.filter(([, t]) => t.best && t.best <= 10).map(([title]) => title);
+  const rest = others.slice(top.length).map(([title]) => title);
+  return `${
+    since.size
+      ? `<section class="relay"><h2>${firstTitle}</h2>${[...partsOf(since, firsts)]
+          .map(([part, titles]) => `<h3>${part}</h3>${links(titles)}`)
+          .join("")}</section>`
+      : ""
+  }
+    ${top.length ? `<section class="group"><h2>上过前十</h2>${links(top)}</section>` : ""}
+    ${rest.length ? `<details class="group" ${unfolded === location.hash ? "open" : ""}><summary class="more"></summary>${links(rest)}</details>` : ""}`;
+}
+
+/** Boards are too far apart to tell the minute, so topics are put together by part of the day. */
+function byPart(entries, name) {
+  const parts = new Map();
+  for (const [title, time] of entries) parts.set(name(time), [...(parts.get(name(time)) || []), title]);
+  return parts;
+}
+
+function useFold() {
+  const fold = main.querySelector("details.group");
+  const { hash } = location;
+  if (fold) fold.ontoggle = () => (unfolded = fold.open ? hash : null);
+}
 
 async function showHome(token) {
   const months = await getMonths();
   const month = await getMonth(months[months.length - 1]);
-  const snap = month.snaps[month.snaps.length - 1];
+  const { time } = month.snaps[month.snaps.length - 1];
   // A day back from the newest board, and not since midnight, or most would be gone in the morning.
-  const from = new Date(ms(snap.time) - DAY).toISOString().slice(0, 16);
+  const from = new Date(ms(time) - DAY).toISOString().slice(0, 16);
   const before = from.slice(0, 7) < month.month && months[months.length - 2];
   const around = [...(before ? [await getMonth(before)] : []), month];
-  const { listed, firsts } = await getListed(around, around.flatMap((m) => m.snaps).filter((s) => s.time > from));
+  const snaps = around.flatMap((m) => m.snaps).filter((s) => s.time > from);
+  const today = (t) => t.slice(0, 10) === time.slice(0, 10);
+  const html = await topicsHtml(around, snaps, "近一天上过第一", (since, firsts) => {
+    // Newest first.
+    const now = firsts[firsts.length - 1].title;
+    const earlier = [...since].reverse().filter(([title]) => title !== now);
+    return [...(now ? [["现在", [now]]] : []), ...byPart(earlier, (t) => `${today(t) ? "" : "昨天"}${dayPart(t)}`)];
+  });
   if (token !== view) return;
-  const board = new Set(boardOf(month, snap).map((b) => b.title));
-  const now = firsts[firsts.length - 1].title;
-  const since = new Map(); // When a topic was first seen in first place.
-  for (const { time, title } of firsts) if (title && !since.has(title)) since.set(title, time);
-  // By part of the day, for a board every half hour does not tell the minute. Newest first.
-  const parts = new Map(now ? [["现在", [now]]] : []);
-  for (const [title, time] of [...since].reverse()) {
-    if (title === now) continue;
-    const part = `${time.slice(0, 10) === snap.time.slice(0, 10) ? "" : "昨天"}${dayPart(time)}`;
-    parts.set(part, [...(parts.get(part) || []), title]);
-  }
-  const topics = [...listed]
-    .map(([title, topic]) => ({ title, ...topic }))
-    .filter((t) => !since.has(t.title))
-    // What is still on the board comes first in its group.
-    .sort((a, b) => board.has(b.title) - board.has(a.title) || a.best - b.best);
-  const link = (t) => `<a ${board.has(t.title) ? "" : 'class="gone"'} href="${esc(topicUrl(t.month, t.title))}">${headline(t.title)}</a>`;
-
-  const to = (title) => esc(topicUrl(listed.get(title).month, title));
-
-  // The day backwards by who was first, and then everything else, only by title.
-  main.innerHTML = `<div class="wrap front">
-    ${
-      parts.size
-        ? `<section class="relay"><h2>近一天上过第一<span class="dim">存到${shortDay(snap.time)}${dayPart(snap.time)}</span></h2>${[...parts]
-            .map(([part, titles]) => `<h3>${part}</h3><div>${titles.map((t) => `<a href="${to(t)}">${headline(t)}</a>`).join("")}</div>`)
-            .join("")}</section>`
-        : ""
-    }
-    <p class="about dim"><span>其他上过榜的 ${topics.length} 个话题，灰色的已经下榜。</span><a class="act" href="${boardUrl(snap.time)}">看最新榜单</a></p>
-    ${GROUPS.map(([name, test, fold]) => {
-      const its = topics.filter((t) => test(t.best));
-      if (!its.length) return "";
-      const head = `<h2>${name}<span class="dim">${its.length}</span>${fold ? '<span class="act"></span>' : ""}</h2>`;
-      const list = `<div>${its.map(link).join("")}</div>`;
-      return `<section class="group">${fold ? `<details ${unfolded ? "open" : ""}><summary>${head}</summary>${list}</details>` : head + list}</section>`;
-    }).join("")}
-    <section id="years" hidden></section></div>`;
-  const fold = main.querySelector(".group details");
-  if (fold) fold.ontoggle = () => (unfolded = fold.open);
-  showYears(token, snap.time.slice(0, 10));
+  main.innerHTML = `<div class="wrap front">${html}</div>`;
+  useFold();
 }
 
-async function showYears(token, day) {
-  const years = await getYearsBefore(day).catch(() => []);
-  if (token !== view || !years.length) return;
-  const box = document.getElementById("years");
-  box.innerHTML = `<h2>往年今日</h2>${years
-    .map(([year, [title]]) => `<a href="${esc(topicUrl(`${year}${day.slice(4, 7)}`, title))}"><i>${year}</i><span>${headline(title)}</span></a>`)
-    .join("")}`;
-  box.hidden = false;
+async function showDay(token, wanted) {
+  const months = await getMonths();
+  const name = months.filter((m) => m <= wanted.slice(0, 7)).pop() || months[0];
+  const month = await getMonth(name);
+  const days = [...new Set(month.snaps.map((s) => s.time.slice(0, 10)))];
+  const day = days.filter((d) => d <= wanted).pop() || days[0];
+  const html = await topicsHtml([month], month.snaps.filter((s) => s.time.startsWith(day)), "这天上过第一", (since) => byPart(since, dayPart));
+  if (token !== view) return;
+  document.title = `${dayText(day)} - 微博热搜存档`;
+  // Going a day back from the first one of a month leads to the last one of the month before.
+  const at = months.indexOf(name);
+  const before = days[days.indexOf(day) - 1] || months[at - 1];
+  const after = days[days.indexOf(day) + 1] || months[at + 1];
+  main.innerHTML = `<div class="wrap front">
+    <div class="day">
+      <button aria-label="前一天" ${before ? "" : "disabled"}>‹</button>
+      <h1>${dayText(day)} ${weekday(day)}</h1>
+      <button aria-label="后一天" ${after ? "" : "disabled"}>›</button>
+    </div>
+    <p class="other">${day === wanted ? "" : `<span class="dim" role="status">${dayText(wanted)}没有存档，先看这一天。</span>`}<a class="act" href="${dayUrl(name)}">选别的日子</a></p>
+    ${html}</div>`;
+  const [back, next] = main.querySelectorAll(".day button");
+  const turn = async (to, edge) => go(dayUrl(to.length > 7 ? to : (await getMonth(to)).snaps.at(edge).time.slice(0, 10)));
+  back.onclick = () => turn(before, -1);
+  next.onclick = () => turn(after, 0);
+  useFold();
 }
 
 /* ---------- search ---------- */
@@ -282,7 +227,7 @@ async function showSearch(token, query, year, y) {
     return `${esc(title.slice(0, i))}<mark>${esc(title.slice(i, i + word.length))}</mark>${esc(title.slice(i + word.length))}`;
   };
   const date = parseDate(query);
-  if (date?.length > 4) status.insertAdjacentHTML("afterend", `<p class="to-date"><a class="act" href="${boardUrl(date)}">按日期看${date.length > 7 ? dayText(date) : monthText(date)}</a></p>`);
+  if (date?.length > 4) status.insertAdjacentHTML("afterend", `<p class="to-date"><a class="act" href="${dayUrl(date)}">看${date.length > 7 ? dayText(date) : monthText(date)}的热搜</a></p>`);
   const files = await getTitleFiles();
   if (token !== view) return;
 
@@ -293,7 +238,7 @@ async function showSearch(token, query, year, y) {
   let done = 0;
 
   const hitRow = ({ month, titles, first, best }, i) => `<a class="hit" href="${esc(topicUrl(month, titles[i]))}">
-    <span class="dim">${timeText(timeOf(first[i]))}</span><span class="name">${mark(titles[i])}</span>
+    <span class="dim">${shortDay(timeOf(first[i]))}</span><span class="name">${mark(titles[i])}</span>
     <span class="dim">${bestText(best[i])}</span></a>`;
 
   // Adds what is not on the page yet, up to the limit.
@@ -303,7 +248,7 @@ async function showSearch(token, query, year, y) {
       const rows = group.rows.slice(group.shown, group.shown + limit - shown);
       if (!rows.length) continue;
       if (!group.section) {
-        hits.insertAdjacentHTML("beforeend", `<section><h2>${monthText(group.data.month)}<span class="dim">${group.rows.length} 个话题</span></h2></section>`);
+        hits.insertAdjacentHTML("beforeend", `<section><h2>${monthText(group.data.month)}</h2></section>`);
         group.section = hits.lastElementChild;
       }
       group.section.insertAdjacentHTML("beforeend", rows.map((i) => hitRow(group.data, i)).join(""));
@@ -312,19 +257,17 @@ async function showSearch(token, query, year, y) {
     }
     const total = [...counts.values()].reduce((a, b) => a + b, 0);
     const base = `#/s/${encodeURIComponent(query)}`;
-    const link = (to, name, n, on) => `<a href="${esc(to)}" ${on ? 'aria-current="true"' : ""}>${name}<span class="dim">${n}</span></a>`;
+    const link = (to, name, on) => `<a href="${esc(to)}" ${on ? 'aria-current="true"' : ""}>${name}</a>`;
     years.innerHTML = total
-      ? link(base, "全部", total, !year) +
-        [...counts].filter(([its, n]) => n || its === year).map(([its, n]) => link(`${base}/${its}`, its, n, its === year)).join("")
+      ? link(base, "全部", !year) +
+        [...counts].filter(([its, n]) => n || its === year).map(([its]) => link(`${base}/${its}`, its, its === year)).join("")
       : "";
-    const what = `${total ? `找到 ${total} 个` : "没有找到"}含“${query}”的话题`;
-    const last = [...counts.keys()].pop();
-    status.textContent =
-      done < files.length
-        ? last ? `${what}，已经找到 ${last} 年，还在往前找…` : `正在找“${query}”…`
-        : `${what}，${last} 年以来的存档都找过了`;
+    const searching = done < files.length;
+    status.textContent = total
+      ? `${searching ? "正在找，已经" : ""}找到 ${total} 个话题`
+      : searching ? `正在找“${query}”…` : `没有找到含“${query}”的话题`;
     const rest = groups.reduce((n, g) => n + g.rows.length, 0) - shown;
-    next.innerHTML = rest ? `<button class="more">再显示 ${Math.min(rest, HITS_PER_PAGE)} 个，还有 ${rest} 个</button>` : "";
+    next.innerHTML = rest ? `<button class="more">再看一些</button>` : "";
     if (rest)
       next.firstElementChild.onclick = () => {
         limit += HITS_PER_PAGE;
@@ -354,7 +297,7 @@ async function showSearch(token, query, year, y) {
   const attempt = () =>
     load().catch((e) => {
       if (token !== view) return;
-      status.textContent = status.textContent.replace("还在往前找…", "更早的还没找");
+      status.textContent = status.textContent.replace("正在找，已经", "");
       next.insertAdjacentHTML("beforeend", failed(e));
       next.querySelector("[data-again]").onclick = attempt;
     });
@@ -368,17 +311,17 @@ async function showSearch(token, query, year, y) {
 const SNAPS_PER_LOAD = 3;
 
 /** When a topic was listed and how high it got. Not for how long: too much is not stored to know. */
-function lede(seen, heat) {
-  const best = seen.reduce((a, b) => (b.rank < a.rank ? b : a)).snap.time;
+function lede(seen, around) {
   const [first, last] = [seen[0].snap.time, seen[seen.length - 1].snap.time];
-  const oneYear = first.slice(0, 4) === last.slice(0, 4);
-  const day = oneYear ? shortDay : dayText;
-  const oneDay = first.slice(0, 10) === last.slice(0, 10);
-  const rank = Math.min(...seen.map((s) => s.rank));
-  return `${dayText(first)}${oneDay ? "" : `到${day(last)}之间`}上过热搜，${oneDay ? "" : day(best)}${dayPart(best)}排到最高的<b>${rankText(rank)}</b>${
-    heat ? `，最高热度 <b>${big(heat)}</b>` : ""
-  }。`;
+  const day = first.slice(0, 4) === last.slice(0, 4) ? shortDay : dayText;
+  const when = around
+    ? `${monthText(around)}前后`
+    : `${dayText(first)}${first.slice(0, 10) === last.slice(0, 10) ? "" : `到${day(last)}`}`;
+  return `${when}，${bestText(higher(seen).rank)}`;
 }
+
+/** The best entry. Pinned ones have no rank and come last. */
+const higher = (seen) => seen.reduce((a, b) => ((b.rank || 99) < (a.rank || 99) ? b : a));
 
 /** Months around the one in the address, while the topic goes on, but not for years. */
 const MONTHS_AROUND = 3;
@@ -392,112 +335,99 @@ async function monthsWith(title, all, at) {
   return { near, cut: near.length > 3 && (goesOn(near[0], 0) || goesOn(near[near.length - 1], all.length - 1)) };
 }
 
-async function showTopic(token, monthName, title) {
+async function showTopic(token, date, title) {
   document.title = `${title} - 微博热搜存档`;
-  main.innerHTML = `<div class="wrap"><div class="story"><h1>${headline(title)}</h1><p class="note">正在查它的上榜经过…</p></div></div>`;
+  main.innerHTML = `<div class="wrap"><div class="story"><h1>${headline(title)}</h1><p class="note">正在读取…</p></div></div>`;
   const all = await getMonths();
+  const monthName = date.slice(0, 7);
   const at = all.indexOf(monthName);
   if (at < 0) throw problem("没有这个月份的存档。");
   const { near, cut } = await monthsWith(title, all, at);
   if (token !== view) return;
   const seen = near.flatMap((m) => m.topics.get(title) || []);
-  const elsewhere = `<a class="act" href="#/s/${encodeURIComponent(title)}">在所有月份里找</a>`;
   if (!seen.length) {
-    main.querySelector(".note").innerHTML = `${monthText(monthName)}前后没有存到这个话题。${elsewhere}`;
+    main.querySelector(".note").innerHTML = `${monthText(monthName)}前后没有存到这个话题。<a class="act" href="#/s/${encodeURIComponent(title)}">在所有月份里找</a>`;
     return;
   }
-  const higher = (a, b) => (b.rank < a.rank ? b : a);
-  const onBoard = seen.filter((s) => !s.later);
-  const between = (snaps, seen) =>
-    snaps.slice(snaps.indexOf(seen[0].snap), snaps.indexOf(seen[seen.length - 1].snap) + 1);
-  const snaps = near.flatMap((m) => m.snaps);
+  // The posts of the day the reader came from are the first to be shown.
+  const its = seen.filter((s) => s.snap.time.startsWith(date));
+  const best = higher(its.length ? its : seen).snap.time.slice(0, 10);
 
   main.innerHTML = `<div class="wrap">
     <div class="story">
       <h1>${headline(title)}</h1>
-      <p class="lede"></p>
+      <p class="lede">${lede(seen, cut && monthName)}</p>
       <div class="links">
-        ${onBoard.length ? `<a class="act" href="${esc(boardUrl(onBoard.reduce(higher).snap.time, title))}">当时的榜单</a>` : ""}
+        <a class="act" href="${dayUrl(best)}">那天的热搜</a>
         <a class="act" href="${esc(weiboSearch(title))}" target="_blank" rel="noreferrer">去微博搜索</a>
-        ${elsewhere}
       </div>
-      <div class="course"></div>
     </div>
-    <section class="feed"></section>
+    <section class="feed"><h2>当时的微博</h2><div class="posts"></div><div id="next"></div></section>
+    <details class="course" hidden><summary class="more"></summary><div></div></details>
   </div>`;
-  const text = main.querySelector(".lede");
-  const course = main.querySelector(".course");
-  const showPosts = topicPosts(token, title, main.querySelector(".feed"));
-
-  // A line is clear for a day or two. Beyond that, every day gets its own row.
-  const showCourse = (snaps, seen) => {
-    const heat = Math.max(...seen.map((s) => s.heat || 0));
-    const span = between(snaps, seen);
-    text.innerHTML = lede(seen, heat);
-    if (ms(seen[seen.length - 1].snap.time) - ms(seen[0].snap.time) <= 48 * HOUR) {
-      if (seen.length < 3) return; // The text says it all.
-      course.innerHTML = '<svg class="chart" role="img" aria-label="排名随时间变化"></svg>';
-      chart(course.firstElementChild, span, seen);
-    } else {
-      const days = daysOf(snaps, seen);
-      if (cut) text.innerHTML += `<span class="dim">这里只看了${monthText(monthName)}和前后 ${MONTHS_AROUND} 个月，再早或再晚的没有算进来。</span>`;
-      dayRows(course, days, snaps, monthName, (day) => {
-        // Tall enough to be scrolled to before the posts are there.
-        const section = main.querySelector(".feed");
-        section.style.minHeight = "100vh";
-        showPosts(seenOn(day), day);
-        section.scrollIntoView();
-      });
-    }
-  };
-  const seenOn = (day) => seen.filter((s) => s.snap.time.startsWith(day));
-  showCourse(snaps, seen);
-  // Finer steps and the heat, where they were kept. The page is complete without.
+  showCourse(near.flatMap((m) => m.snaps), seen, title);
+  // Finer steps, where they were kept. The page is complete without.
   getCourse(title, seen)
     .then((fine) => {
-      if (fine && token === view) showCourse(fine.snaps, fine.seen);
+      if (!fine || token !== view) return;
+      main.querySelector(".lede").textContent = lede(fine.seen, cut && monthName);
+      showCourse(fine.snaps, fine.seen, title);
     })
     .catch(() => {});
-  await showPosts(seen);
+  await showPosts(token, title, its, seen);
 }
 
-/** The posts of a topic, from all of its boards or those of one day. */
-function topicPosts(token, title, section) {
-  let turn = 0;
-  let allSeen;
-  return async function showPosts(seen, day) {
-    const mine = ++turn;
-    const old = () => token !== view || mine !== turn;
-    const best = seen.reduce((a, b) => (b.rank < a.rank ? b : a));
-    section.innerHTML = `${feedHtml(day ? `${shortDay(day)}的微博` : "当时的微博")}${
-      day ? `<p class="only"><button class="act" data-all>看所有日子的微博</button><a class="act" href="${esc(boardUrl(best.snap.time, title))}">看当天的榜单</a></p>` : ""
-    }<div id="next"></div>`;
-    if (day)
-      section.querySelector("[data-all]").onclick = () => {
-        main.querySelector(".course [aria-pressed=true]")?.setAttribute("aria-pressed", false);
-        showPosts(allSeen);
-      };
-    else allSeen = seen;
-    section.querySelector(".posts").before(...section.querySelectorAll(".only"));
-
-    // The best, last and first snapshots come first, then the ones between.
-    // The new crawler reads a topic about every 4 hours, so boards close by share their posts.
-    const queue = [];
-    for (const { snap } of new Set([best, seen[seen.length - 1], seen[0], ...seen])) {
-      const close = snap.repo && queue.length > 2 && queue.some((q) => q.repo && Math.abs(ms(q.time) - ms(snap.time)) < 2 * HOUR);
-      if (!close) queue.push(snap);
+/** How the rank changed: a line for a day or two, and beyond that a list of days. */
+function showCourse(snaps, seen, title) {
+  const box = main.querySelector(".course");
+  const [name, body] = box.children;
+  const [first, last] = [seen[0].snap, seen[seen.length - 1].snap];
+  if (ms(last.time) - ms(first.time) <= 48 * HOUR) {
+    if (seen.length < 3) return;
+    name.textContent = "排名变化";
+    body.innerHTML = '<svg class="chart" role="img" aria-label="排名随时间变化"></svg>';
+    chart(body.firstElementChild, snaps.slice(snaps.indexOf(first), snaps.indexOf(last) + 1), seen);
+  } else {
+    const days = new Map();
+    for (const s of seen) {
+      const day = s.snap.time.slice(0, 10);
+      days.set(day, [...(days.get(day) || []), s]);
     }
-    const posts = new Map();
-    let read = 0;
-    const show = feed(section);
-    const status = section.querySelector("[role=status]");
-    const next = document.getElementById("next");
+    name.textContent = "上过热搜的日子";
+    body.innerHTML = [...days]
+      .map(([day, its]) => `<a class="hit" href="${esc(topicUrl(day, title))}"><span class="name">${dayText(day)}</span><span class="dim">${bestText(higher(its).rank)}</span></a>`)
+      .join("");
+  }
+  box.hidden = false;
+}
 
-    const load = async () => {
-      next.innerHTML = '<p class="note">正在读取微博…</p>';
-      const batch = queue.slice(read, read + SNAPS_PER_LOAD);
+/** The posts of a topic, those of `its` boards first, and then of all others it was seen on. */
+async function showPosts(token, title, its, seen) {
+  // The best, last and first boards come first, then the ones between.
+  // The new crawler reads a topic about every 4 hours, so boards close by share their posts.
+  const queue = [];
+  const add = (some) => {
+    if (!some.length) return;
+    for (const { snap } of new Set([higher(some), some[some.length - 1], some[0], ...some])) {
+      const close = snap.repo && queue.length > 2 && queue.some((q) => q.repo && Math.abs(ms(q.time) - ms(snap.time)) < 2 * HOUR);
+      if (!close && !queue.includes(snap)) queue.push(snap);
+    }
+  };
+  add(its);
+  const ofDay = queue.length;
+  add(seen);
+  const posts = new Map();
+  let read = 0;
+  const show = feed(main.querySelector(".posts"));
+  const next = document.getElementById("next");
+
+  const load = async () => {
+    next.innerHTML = '<p class="note">正在读取微博…</p>';
+    do {
+      const end = read + SNAPS_PER_LOAD;
+      const batch = queue.slice(read, read < ofDay ? Math.min(end, ofDay) : end);
       const lists = await Promise.all(batch.map((snap) => getPosts(snap, title)));
-      if (old()) return;
+      if (token !== view) return;
       read += batch.length;
       // The same post is collected again and again, keep its latest numbers.
       batch.forEach((snap, i) =>
@@ -506,137 +436,24 @@ function topicPosts(token, title, section) {
           if (!known || known.from < snap.time) posts.set(p.key, { ...p, from: snap.time });
         })
       );
-      show([...posts.values()]);
-      status.textContent = posts.size ? `${posts.size} 条` : "";
-      next.innerHTML = "";
-      if (read < queue.length) {
-        next.innerHTML = `<button class="more">还有 ${queue.length - read} 次存档没读，继续读</button>`;
-        next.firstElementChild.onclick = attempt;
-      } else if (!posts.size) next.innerHTML = '<p class="note">这个话题只存到了榜单，没有存到微博。</p>';
-    };
-    const attempt = () =>
-      load().catch((e) => {
-        if (old()) return;
-        next.innerHTML = failed(e);
-        next.querySelector("[data-again]").onclick = attempt;
-      });
-    await attempt();
+    } while (!posts.size && read < queue.length && read < 4 * SNAPS_PER_LOAD);
+    show([...posts.values()]);
+    next.innerHTML = "";
+    if (read < queue.length) {
+      next.innerHTML = '<button class="more">再看一些微博</button>';
+      next.firstElementChild.onclick = attempt;
+    } else if (!posts.size) next.innerHTML = '<p class="note">这个话题没有存到微博。</p>';
   };
+  const attempt = () =>
+    load().catch((e) => {
+      if (token !== view) return;
+      next.innerHTML = failed(e);
+      next.querySelector("[data-again]").onclick = attempt;
+    });
+  await attempt();
 }
 
-/* ---------- a topic day by day ---------- */
-
-const dayName = (t) => new Date(t).toISOString().slice(0, 10);
-
-/**
- * The time each board speaks for: halfway to its neighbours, an hour to each side at
- * most. What is left over was not stored.
- */
-function reaches(snaps) {
-  const times = snaps.map((s) => ms(s.time));
-  return new Map(
-    snaps.map((snap, i) => [
-      snap,
-      [
-        times[i] - Math.min(HOUR, i ? (times[i] - times[i - 1]) / 2 : HOUR),
-        times[i] + Math.min(HOUR, i + 1 < times.length ? (times[i + 1] - times[i]) / 2 : HOUR),
-      ],
-    ])
-  );
-}
-
-/** Days a topic was listed: [{ day, best, blocks: [{ from, to, rank, at }] }], times in minutes of the day. */
-function daysOf(snaps, seen) {
-  const reach = reaches(snaps);
-  const days = new Map();
-  for (const { snap, rank, later } of seen) {
-    let [from, to] = reach.get(snap);
-    if (later) from = ms(snap.time);
-    // Around midnight a block belongs to both days.
-    for (let start = Math.floor(from / DAY) * DAY; start < to; start += DAY) {
-      const day = dayName(start);
-      const block = { from: Math.max(0, from - start) / 60e3, to: Math.min(DAY, to - start) / 60e3, rank, at: snap.time };
-      // But a day needs a board of its own.
-      if (!days.has(day) && !snap.time.startsWith(day)) continue;
-      if (!days.has(day)) days.set(day, { day, best: { rank, at: snap.time }, blocks: [] });
-      const known = days.get(day);
-      known.blocks.push(block);
-      if (snap.time.startsWith(day) && rank < known.best.rank) known.best = { rank, at: snap.time };
-    }
-  }
-  return [...days.values()];
-}
-
-/** One row a day, from midnight to midnight, and a word on the days in between. */
-function dayRows(box, days, snaps, monthName, pick) {
-  const stored = new Map();
-  for (const [snap, [from, to]] of reaches(snaps)) {
-    for (let start = Math.floor(from / DAY) * DAY; start < to; start += DAY) {
-      const day = dayName(start);
-      if (!stored.has(day)) stored.set(day, []);
-      stored.get(day).push([Math.max(0, from - start) / 60e3, Math.min(DAY, to - start) / 60e3]);
-    }
-  }
-  const height = (rank) => 40 - (34 * (Math.min(rank, 50) - 1)) / 49;
-  const lane = ({ day, blocks }) => {
-    let gaps = "", end = 0;
-    for (const [from, to] of [...(stored.get(day) || []), [1440, 1440]]) {
-      if (from - end > 1) gaps += `<rect class="gap" x="${end}" width="${from - end}" y="0" height="42"/>`;
-      end = Math.max(end, to);
-    }
-    return `<svg viewBox="0 0 1440 42" preserveAspectRatio="none" aria-hidden="true">${gaps}${blocks
-      .map(({ from, to, rank }) => {
-        const top = 42 - height(rank);
-        return `<rect class="bar" x="${from}" width="${to - from}" y="${top}" height="${height(rank)}"/><path class="line" d="M${from} ${top}H${to}"/>`;
-      })
-      .join("")}</svg>`;
-  };
-  const facts = (d) => `<b>${d.best.rank ? `第 ${d.best.rank}` : "置顶"}</b>`;
-  const row = (d) => `<button class="day-row" data-day="${d.day}" aria-pressed="false" aria-label="${dayText(d.day)}，最高${rankText(d.best.rank)}">
-    <span>${shortDay(d.day)}<small>${weekday(d.day).replace("星期", "周")}</small></span>${lane(d)}<span class="facts">${facts(d)}</span></button>`;
-  const pause = (a, b) => {
-    const count = Math.round((ms(b) - ms(a)) / DAY) - 1;
-    if (count < 1) return "";
-    return `<p class="pause">中间 ${count} 天没有存到</p>`;
-  };
-  const rows = (list) => list.map((d, i) => (i ? pause(list[i - 1].day, d.day) : "") + row(d)).join("");
-
-  // Many days are put away by month, except the month the reader came for.
-  const months = [...new Set(days.map((d) => d.day.slice(0, 7)))];
-  const open = months.includes(monthName) ? monthName : months[0];
-  const body =
-    days.length <= 14 || months.length < 2
-      ? rows(days)
-      : months
-          .map((m) => {
-            const its = days.filter((d) => d.day.startsWith(m));
-            const best = Math.min(...its.map((d) => d.best.rank));
-            return `<details ${m === open ? "open" : ""}><summary><b>${monthText(m)}</b>${bestText(best)}</summary>${rows(its)}</details>`;
-          })
-          .join("");
-  box.innerHTML = `<p class="dim key">一行是一天。红块越高，排名越靠前。灰底是没有存档的时段。点一天看当天的微博。</p>
-    <div class="hours" aria-hidden="true"><span></span><div>${[0, 6, 12, 18, 24].map((h) => `<small style="left:${(100 * h) / 24}%">${h} 点</small>`).join("")}</div><span></span></div>${body}`;
-
-  box.onclick = (e) => {
-    const chosen = e.target.closest(".day-row");
-    if (!chosen) return;
-    box.querySelectorAll(".day-row").forEach((r) => r.setAttribute("aria-pressed", r === chosen));
-    pick(chosen.dataset.day);
-  };
-  // Reads out the rank under the pointer.
-  box.querySelectorAll(".day-row").forEach((el) => {
-    const d = days.find((d) => d.day === el.dataset.day);
-    const out = el.querySelector(".facts");
-    const svg = el.querySelector("svg");
-    svg.onpointermove = (e) => {
-      const { left, width } = svg.getBoundingClientRect();
-      const minute = (1440 * (e.clientX - left)) / width;
-      const block = d.blocks.find((b) => minute >= b.from && minute <= b.to);
-      out.innerHTML = block ? `<b>${rankText(block.rank)}</b><small>${block.at.slice(11)}</small>` : facts(d);
-    };
-    svg.onpointerleave = () => (out.innerHTML = facts(d));
-  });
-}
+/* ---------- the line of ranks ---------- */
 
 /** The line and the area under it. Both break where the topic was off the board. */
 function coursePath(snaps, ranks, x, y, floor) {
@@ -698,32 +515,17 @@ function chart(svg, span, seen) {
 
 /* ---------- a year of days ---------- */
 
-/** Understands 2022-12-7, 2022年12月7日, 20221207, 2022-12, 2022 and, in a known year, 12-7. */
-function parseDate(text, year) {
+/** Understands 2022-12-7, 2022年12月7日, 20221207, 2022-12 and 2022. */
+function parseDate(text) {
   const t = text.normalize("NFKC").trim();
   const [, y, m, d] =
     t.match(/^(\d{4})(\d\d)(\d\d)?$/) ||
     t.match(/^(\d{4})(?:\D+(\d{1,2})(?:\D+(\d{1,2}))?)?\D*$/) ||
-    (year && `${year}-${t}`.match(/^(\d{4})-(\d{1,2})\D+(\d{1,2})\D*$/)) ||
     [];
   if (!y || (m && (m < 1 || m > 12)) || (d && (d < 1 || d > daysIn(`${y}-${m}`)))) return null;
   return [y, m, d].filter(Boolean).map((n) => n.padStart(2, "0")).join("-");
 }
 const daysIn = (month) => new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).getUTCDate();
-
-const dateForm = `<form class="jump"><input aria-label="输入日期" placeholder="输入日期，如 20221207" enterkeyhint="go" autocomplete="off" />
-  <button>去这天</button><span role="alert"></span></form>`;
-function useDateForm(year) {
-  const form = main.querySelector(".jump");
-  const [input, , note] = form.children;
-  input.oninput = () => (note.textContent = "");
-  form.onsubmit = (e) => {
-    e.preventDefault();
-    const date = parseDate(input.value, year);
-    if (date) go(boardUrl(date));
-    else note.textContent = input.value.trim() ? "没看懂这个日期，可以写成 2022-12-7" : "";
-  };
-}
 
 async function showYear(token, wanted) {
   const [months, days] = await Promise.all([getMonths(), getDays().catch(() => null)]);
@@ -732,34 +534,25 @@ async function showYear(token, wanted) {
   const year = years.includes(wanted.slice(0, 4)) ? wanted.slice(0, 4) : years[0];
   // Without counts, any day of a stored month can be tried.
   const countsOf = (m) => (months.includes(m) ? days?.[m] || Array(daysIn(m)).fill(null) : Array(daysIn(m)).fill(0));
-  const stored = (y) => months.filter((m) => m.startsWith(y)).flatMap(countsOf).filter(Boolean).length;
-  const shade = (n) => (n > 20 ? 48 : n > 12 ? 34 : n > 5 ? 22 : 11);
   const open = wanted.length === 7 ? wanted : [...months].reverse().find((m) => m.startsWith(year));
   document.title = `${year}年 - 微博热搜存档`;
 
   main.innerHTML = `<div class="wrap">
     ${wanted && !wanted.startsWith(year) ? `<p class="gap dim" role="status">${+wanted.slice(0, 4)}年没有存档。</p>` : ""}
-    <div class="pick"><p class="years">${years
-      .map((y) => `<a href="${boardUrl(y)}" ${y === year ? 'aria-current="true"' : ""}>${y}${days ? `<span class="dim">${stored(y)} 天</span>` : ""}</a>`)
-      .join("")}</p>${dateForm}</div>
+    <p class="years">${years.map((y) => `<a href="${dayUrl(y)}" ${y === year ? 'aria-current="true"' : ""}>${y}</a>`).join("")}</p>
     <div class="year-grid">${Array.from({ length: 12 }, (_, i) => {
       const m = `${year}-${String(i + 1).padStart(2, "0")}`;
       const has = months.includes(m);
       return `<div class="month ${m === open ? "open" : ""}" ${has ? `data-month="${m}"` : ""}>
-        <h2><button ${has ? "" : "disabled"} aria-expanded="${m === open}">${i + 1}月</button>${has ? "" : '<span class="dim">没有存档</span>'}</h2>
+        <h2><button ${has ? "" : "disabled"} aria-expanded="${m === open}">${i + 1}月</button></h2>
         <div class="grid">${[..."日一二三四五六"].map((d) => `<small>${d}</small>`).join("")}${"<span></span>".repeat(new Date(ms(`${m}-01`)).getUTCDay())}${countsOf(m)
           .map((n, d) => {
             const day = `${m}-${String(d + 1).padStart(2, "0")}`;
-            const label = `${dayText(day)}${n ? `，存了 ${n} 次` : ""}`;
-            return n === 0
-              ? `<span>${d + 1}</span>`
-              : `<a href="${boardUrl(day)}" title="${label}" aria-label="${label}" style="--n:${n ? shade(n) : 0}%">${d + 1}</a>`;
+            return n === 0 ? `<span>${d + 1}</span>` : `<a href="${dayUrl(day)}" aria-label="${dayText(day)}">${d + 1}</a>`;
           })
           .join("")}</div></div>`;
     }).join("")}</div>
-    ${days ? `<p class="legend dim">那天存的次数　少${[11, 22, 34, 48].map((n) => `<i style="--n:${n}%"></i>`).join("")}多　没有底色的日子没存到</p>` : ""}
   </div>`;
-  useDateForm(year);
   // On a phone the year is an overview first, and a month opens at a tap.
   main.querySelectorAll("[data-month]").forEach(
     (el) =>
@@ -770,160 +563,10 @@ async function showYear(token, wanted) {
           other.querySelector("button").setAttribute("aria-expanded", other === el);
         });
         el.scrollIntoView({ block: "nearest" });
-        history.replaceState(null, "", boardUrl(el.dataset.month));
+        history.replaceState(null, "", dayUrl(el.dataset.month));
         here = location.hash;
       })
   );
-}
-
-/* ---------- board by date ---------- */
-
-/** Most of a day has been on the board by the evening, when most people read it. */
-const evening = (snaps) => {
-  const off = (s) => Math.abs(+s.time.slice(11, 13) * 60 + +s.time.slice(14, 16) - 20 * 60);
-  return snaps.reduce((a, b) => (off(b) < off(a) ? b : a));
-};
-
-const partOfDay = (time) => (100 * (+time.slice(11, 13) * 60 + +time.slice(14, 16))) / 1440;
-
-/** The day as a line to pick a time on, by tapping, dragging or with the arrow keys. */
-function useClock(snaps, snap) {
-  const track = main.querySelector(".track");
-  const knob = track.querySelector("b");
-  let at = snaps.indexOf(snap);
-  const move = (to) => {
-    at = Math.max(0, Math.min(snaps.length - 1, to));
-    const { time } = snaps[at];
-    knob.style.left = `${partOfDay(time)}%`;
-    knob.textContent = time.slice(11);
-    track.setAttribute("aria-valuenow", at);
-    track.setAttribute("aria-valuetext", time.slice(11));
-  };
-  const commit = () => snaps[at] !== snap && go(boardUrl(snaps[at].time));
-  const follow = (e) => {
-    const { left, width } = track.getBoundingClientRect();
-    const x = (100 * (e.clientX - left)) / width;
-    const off = (s) => Math.abs(partOfDay(s.time) - x);
-    move(snaps.indexOf(snaps.reduce((a, b) => (off(b) < off(a) ? b : a))));
-  };
-  let held = false;
-  track.onpointerdown = (e) => {
-    held = true;
-    track.setPointerCapture(e.pointerId);
-    follow(e);
-  };
-  track.onpointermove = (e) => held && follow(e);
-  track.onpointerup = () => {
-    held = false;
-    commit();
-  };
-  track.onpointercancel = () => {
-    held = false;
-    move(snaps.indexOf(snap));
-  };
-  track.onkeydown = (e) => {
-    const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
-    if (!step) return;
-    e.preventDefault();
-    move(at + step);
-    commit();
-  };
-  move(at);
-}
-
-async function showBoard(token, time, title) {
-  if (time.length < 10) return showYear(token, time);
-  const months = await getMonths();
-  const wanted = time.slice(0, 7);
-  const name = months.includes(wanted) ? wanted : months.filter((m) => m < wanted).pop() || months[0];
-  const month = await getMonth(name);
-  if (token !== view) return;
-  const days = [...new Set(month.snaps.map((s) => s.time.slice(0, 10)))];
-  const day = days.filter((d) => d <= time.slice(0, 10)).pop() || days[0];
-  const today = month.snaps.filter((s) => s.time.startsWith(day));
-  const snap =
-    time.length > 10 && time.startsWith(day)
-      ? today.filter((s) => s.time.slice(0, time.length) <= time).pop() || today[0]
-      : evening(today);
-  const at = months.indexOf(name);
-  const board = boardOf(month, snap);
-  const reading = title && board.find((b) => b.title === title);
-  const shown = reading || board.find((b) => b.rank === 1) || board[0];
-  if (!shown) throw problem("这一榜是空的。");
-  const place = board.indexOf(shown);
-
-  // Going a day back from the first one of a month leads to the last one of the month before.
-  const dayBefore = days[days.indexOf(day) - 1] || (months[at - 1] ? `${months[at - 1]}-last` : "");
-  const dayAfter = days[days.indexOf(day) + 1] || (months[at + 1] ? `${months[at + 1]}-first` : "");
-  const missed =
-    time.slice(0, 10) !== day
-      ? `${dayText(time)}没有存档，这是离它最近的一天。`
-      : "";
-  const turn = (step) => today[today.indexOf(snap) + step]?.time || "";
-  const neighbour = (b, label) =>
-    b ? `<a href="${esc(boardUrl(snap.time, b.title))}"><small>${label}</small>${esc(b.title)}</a>` : "";
-
-  main.innerHTML = `<div class="wrap ${reading ? "reading" : ""}">
-    <div class="day">
-      <button data-go="${dayBefore}" aria-label="前一个有存档的日子" ${dayBefore ? "" : "disabled"}>‹</button>
-      <h1>${dayText(day)} ${weekday(day)}</h1>
-      <button data-go="${dayAfter}" aria-label="后一个有存档的日子" ${dayAfter ? "" : "disabled"}>›</button>
-    </div>
-    ${missed ? `<p class="gap dim" role="status">${missed}</p>` : ""}
-    <div class="pick"><a class="act" href="${boardUrl(name)}">${+day.slice(0, 4)}年全年日历</a>${dateForm}</div>
-    <div class="clock">
-      <button data-go="${turn(-1)}" aria-label="这天的上一次存档" ${turn(-1) ? "" : "disabled"}>‹</button>
-      <div class="track" role="slider" tabindex="0" aria-label="这天的 ${today.length} 次存档" aria-valuemin="0" aria-valuemax="${today.length - 1}">
-        ${today.map((s) => `<i style="left:${partOfDay(s.time)}%"></i>`).join("")}<b></b>
-        ${[0, 6, 12, 18, 24].map((h) => `<small style="left:${(100 * h) / 24}%">${h} 点</small>`).join("")}
-      </div>
-      <button data-go="${turn(1)}" aria-label="这天的下一次存档" ${turn(1) ? "" : "disabled"}>›</button>
-    </div>
-    <div class="cols">
-      <div class="list">${board
-        .map((b) => row(month, snap, b, boardUrl(snap.time, b.title), b === shown))
-        .join("")}</div>
-      <div class="reader" tabindex="-1">
-        <a class="back act" href="${boardUrl(snap.time)}" data-back>‹ ${timeText(snap.time)} 的榜单</a>
-        <h1>${headline(shown.title)}</h1>
-        <p class="dim">${timeText(snap.time)} 排${rankText(shown.rank)}<span data-heat="${esc(shown.title)}" data-label="，热度 "></span>　<a href="${esc(topicUrl(name, shown.title))}">看它的上榜经过</a></p>
-        <div class="feed">${feedHtml("微博")}<p class="note" id="next">正在读取微博…</p></div>
-        <div class="turn">${neighbour(board[place - 1], "上一条")}${neighbour(board[place + 1], "下一条")}</div>
-      </div>
-    </div></div>`;
-  useDateForm(day.slice(0, 4));
-  useClock(today, snap);
-  main.querySelectorAll("[data-go]").forEach(
-    (b) =>
-      (b.onclick = async () => {
-        let to = b.dataset.go;
-        const edge = to.match(/-(first|last)$/)?.[1];
-        if (edge) to = (await getMonth(to.slice(0, 7))).snaps.at(edge === "first" ? 0 : -1).time.slice(0, 10);
-        go(boardUrl(to));
-      })
-  );
-  addHeat(token, snap);
-
-  const section = main.querySelector(".feed");
-  const note = document.getElementById("next");
-  const load = async () => {
-    try {
-      const posts = await getPosts(snap, shown.title);
-      if (token !== view) return;
-      const once = new Map(posts.map((p) => [p.key, p]));
-      feed(section)([...once.values()]);
-      note.hidden = once.size > 0;
-      if (posts.from && Math.abs(ms(posts.from) - ms(snap.time)) > HOUR / 2)
-        section.querySelector("[role=status]").textContent = `${timeText(posts.from)} 抓的`;
-      note.textContent = "这个话题只存到了榜单，没有存到微博。";
-    } catch (e) {
-      if (token !== view) return;
-      note.innerHTML = failed(e);
-      note.querySelector("[data-again]").onclick = load;
-    }
-  };
-  // Not awaited, the board itself is ready and its scroll position can be restored.
-  load();
 }
 
 /* ---------- addresses ---------- */
@@ -931,11 +574,19 @@ async function showBoard(token, time, title) {
 //  #/                         front page
 //  #/s/<words>                search
 //  #/t/2026-12/<title>        a topic
-//  #/l/...                    was a ranking by time on the board, now the front page
+//  #/t/2026-12-24/<title>     a topic, with the posts of that day first
 //  #/d, #/d/2026, #/d/2026-12  the days of a year, with a month opened
-//  #/d/2026-12-24             a day, on the board of its evening
-//  #/d/2026-12-24T23:51       a board
-//  #/d/2026-12-24T23:51/<title>
+//  #/d/2026-12-24             a day
+//
+// Older links still work:
+//  #/l/...                    was a ranking by time on the board, now the front page
+//  #/d/2026-12-24T23:51       was a single board, now its day
+//  #/d/2026-12-24T23:51/<title>  was a topic on that board, now the topic
+function modern(hash) {
+  if (hash.startsWith("#/l")) return "#/";
+  const [, day, title] = hash.match(/^#\/d\/(\d{4}-\d\d-\d\d)[^/]*(?:\/(.+))?$/) || [];
+  return day ? (title ? `#/t/${day}/${title}` : dayUrl(day)) : hash;
+}
 
 // The page is drawn anew on every step, so the browser cannot restore where the
 // reader was on going back. Steps made by a link are told apart from those.
@@ -946,7 +597,7 @@ let forward = false;
 addEventListener("scroll", () => here !== null && positions.set(here, scrollY), { passive: true });
 document.addEventListener("click", (e) => {
   const link = e.target.closest('a[href^="#/"]');
-  if (link && !e.metaKey && !e.ctrlKey) forward = !("back" in link.dataset);
+  if (link && !e.metaKey && !e.ctrlKey) forward = true;
   if (e.target.closest("[data-again]") && !e.target.onclick) route();
 });
 function go(hash) {
@@ -957,8 +608,8 @@ function go(hash) {
 
 async function route() {
   const token = ++view;
-  if (location.hash.startsWith("#/l")) history.replaceState(null, "", "#/");
-  const hash = location.hash;
+  const hash = modern(location.hash);
+  if (hash !== location.hash) history.replaceState(null, "", hash || "#/");
   const [, page = "", a, b] = hash.split("/");
   const decode = (s) => {
     try {
@@ -967,13 +618,7 @@ async function route() {
       return s;
     }
   };
-  const wide = innerWidth > 760;
-  // On a wide screen the board stays in place while its topics are read.
-  const stay = wide && page === "d" && b && main.querySelector(".cols");
-  // So does the page while another time of the same day is picked.
-  const sameDay = page === "d" && !b && a?.length > 10 && here?.startsWith(`#/d/${a.slice(0, 10)}`) && main.querySelector(".clock");
-  const onClock = document.activeElement?.matches(".track");
-  const y = stay || (sameDay && forward) ? scrollY : forward ? 0 : positions.get(hash) || 0;
+  const y = forward ? 0 : positions.get(hash) || 0;
   forward = false;
   here = null;
 
@@ -987,10 +632,7 @@ async function route() {
   try {
     if (page === "s" && word) await showSearch(token, word, /^\d{4}$/.test(b) ? b : "", y);
     else if (page === "t" && b) await showTopic(token, a, decode(b));
-    else if (page === "d") {
-      await showBoard(token, a || "", decode(b));
-      if (onClock && token === view) main.querySelector(".track")?.focus({ preventScroll: true });
-    }
+    else if (page === "d") await (a?.length === 10 ? showDay(token, a) : showYear(token, a || ""));
     else {
       if (!main.childElementCount) main.innerHTML = '<p class="wrap note">正在读取最近的榜单…</p>';
       await showHome(token);
@@ -1028,12 +670,6 @@ document.querySelector("#top form").onsubmit = (e) => {
   search();
   searchBox.blur();
 };
-
-getStats()
-  .then(({ snaps, topics, first }) => {
-    document.getElementById("stats").textContent = `${monthText(first.slice(0, 7))}起存档 ${snaps.toLocaleString("en")} 次，收录 ${topics.toLocaleString("en")} 个话题。`;
-  })
-  .catch(() => {});
 
 addEventListener("hashchange", route);
 route();

@@ -34,17 +34,8 @@ function notReady(error) {
   throw error;
 }
 
-/** { snaps, topics, first, last }: how many are stored, and the times of the first and last board. */
-export const getStats = () => getJson(`${INDEX}/stats.json`);
-
 /** { "2021-09": [0, 0, 0, 5, ...] }: how many boards each day of a month has. */
 export const getDays = () => getJson(`${INDEX}/days.json`);
-
-/** Leading topics of this day in the years before, [[year, [title, ...]], ...], newest first. */
-export async function getYearsBefore(day) {
-  const days = await getJson(`${INDEX}/years/${day.slice(5, 7)}.json`);
-  return Object.entries(days[day.slice(5)] || {}).filter(([year]) => year < day.slice(0, 4)).reverse();
-}
 
 function readSnap(id) {
   const [folder, name] = id.split("/");
@@ -135,31 +126,15 @@ async function readTitles(file, key) {
 }
 export const timeOf = beijing;
 
-/** Titles on the board of one snapshot, by rank. */
-export function boardOf(month, snap) {
-  const board = [];
-  for (const [title, seen] of month.topics)
-    for (const s of seen) if (s.snap === snap && !s.later) board.push({ title, rank: s.rank });
-  return board.sort((a, b) => a.rank - b.rank);
-}
-
 const dayOf = (snap) => snap.time.slice(0, 10);
-
-/** What the new crawler keeps about a board: Map(title => { heat, tag, kind }). */
-export async function getBoardDetails(snap) {
-  if (!snap.repo) return new Map();
-  const lines = await getLines(`${NEW(snap.repo)}/boards/${dayOf(snap)}.jsonl`);
-  const line = lines.find((l) => l.at.startsWith(snap.time));
-  return new Map((line?.hot || []).map((t) => [t.title, t]));
-}
 
 const boardFiles = (snaps) => [...new Set(snaps.filter((s) => s.repo).map((s) => `${NEW(s.repo)}/boards/${dayOf(s)}.jsonl`))];
 
 /**
  * What was on these boards. The index has only one board an hour, so the new format
  * is read in full for the ranks.
- * listed: Map(title => { month, best }) every topic once, with the last month it is
- *         filed under and its best rank (0 if only pinned)
+ * listed: Map(title => { day, best }) every topic once, with the last day it was
+ *         seen on and its best rank (0 if only pinned)
  * firsts: [{ time, title }] what was in first place on each board, oldest first
  */
 export async function getListed(months, snaps) {
@@ -167,14 +142,14 @@ export async function getListed(months, snaps) {
   const firsts = new Map(snaps.map((s) => [s.time, null]));
   const better = (a, b) => (a && b ? Math.min(a, b) : a || b);
   const wanted = new Set(snaps);
-  for (const { month, topics } of months)
+  for (const { topics } of months)
     for (const [title, all] of topics) {
       const seen = all.filter((s) => wanted.has(s.snap));
       if (!seen.length) continue;
       for (const s of seen) if (s.rank === 1 && !s.later) firsts.set(s.snap.time, title);
       const known = listed.get(title);
       listed.set(title, {
-        month,
+        day: dayOf(seen[seen.length - 1].snap),
         best: seen.reduce((best, s) => better(best, s.rank), known?.best || 0),
       });
     }
@@ -208,7 +183,7 @@ export async function getCourse(title, seen) {
     const snap = { time: at.slice(0, 16) };
     snaps.push(snap);
     const entry = hot.find((t) => t.title === title && !t.ad);
-    if (entry) listed.push({ snap, rank: entry.pinned ? 0 : entry.rank, heat: entry.heat });
+    if (entry) listed.push({ snap, rank: entry.pinned ? 0 : entry.rank });
   }
   return listed.length ? { snaps, seen: listed } : null;
 }
@@ -239,7 +214,6 @@ async function oldPosts(snap, title) {
       pics: (post.pic_ids || []).length,
       // Kept by the crawler in early 2022 only.
       link: /^\d+$/.test(post.id) ? `https://m.weibo.cn/detail/${post.id}` : null,
-      notes: [],
       replies: (post.comments || []).map((c) => ({
         user: c.user,
         text: c.text,
@@ -324,7 +298,6 @@ async function newPosts(snap, title) {
         key: ref.id,
         kind: ref.kind,
         user: post.user?.name || "",
-        about: post.user?.verified,
         text: post.truncated ? (post.text || "").replace(/\s*(\.{3}|…)\s*全文\s*$/, "…") : post.text || "",
         truncated: post.truncated,
         time: post.at.slice(0, 16),
@@ -333,11 +306,7 @@ async function newPosts(snap, title) {
         reposts: count(ref.reposts),
         pics: (post.pics || []).length,
         link: /^\d+$/.test(ref.id) ? `https://m.weibo.cn/detail/${ref.id}` : null,
-        notes: [
-          post.ad && "推广",
-          post.region && `IP 属地 ${post.region}`,
-          post.edits && "编辑过",
-        ].filter(Boolean),
+        ad: post.ad,
         video: post.video && (post.video.title || "无标题"),
         quote: post.repost_of && {
           user: post.repost_of.user?.name || "",
@@ -350,7 +319,6 @@ async function newPosts(snap, title) {
         })),
       };
     });
-  list.from = round.time;
   return list;
 }
 
