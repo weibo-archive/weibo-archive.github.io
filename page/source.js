@@ -26,7 +26,22 @@ const getLines = (url) =>
 const beijing = (ms) => new Date(ms + 8 * 3600e3).toISOString().slice(0, 16);
 
 /** ["2021-09", ..., "2026-12"] */
-export const getMonths = () => getJson(`${INDEX}/months.json`);
+export const getMonths = () => getJson(`${INDEX}/months.json`).catch(notReady);
+
+/** The index is missing only until the archive was read for the first time. */
+function notReady(error) {
+  if (error.message === "404") error.notReady = true;
+  throw error;
+}
+
+/** { snaps, topics, first, last }: how many are stored, and the times of the first and last board. */
+export const getStats = () => getJson(`${INDEX}/stats.json`);
+
+/** Leading topics of this day in the years before, [[year, [title, ...]], ...], newest first. */
+export async function getYearsBefore(day) {
+  const days = await getJson(`${INDEX}/years/${day.slice(5, 7)}.json`);
+  return Object.entries(days[day.slice(5)] || {}).filter(([year]) => year < day.slice(0, 4)).reverse();
+}
 
 function readSnap(id) {
   const [folder, name] = id.split("/");
@@ -73,7 +88,7 @@ const openStore = async () => {
 
 /** Files with the titles of all months: [{ name, version }], newest first. */
 export async function getTitleFiles() {
-  const versions = await getJson(`${INDEX}/titles.json`);
+  const versions = await getJson(`${INDEX}/titles.json`).catch(notReady);
   const files = Object.keys(versions).sort().reverse().map((name) => ({ name, version: versions[name] }));
   const current = new Set(files.map(storedAs));
   openStore()

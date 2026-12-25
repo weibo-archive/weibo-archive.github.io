@@ -1,4 +1,4 @@
-import { boardOf, getBoardDetails, getCourse, getMonth, getMonths, getPosts, getTitleFiles, getTitles, timeOf, weiboSearch } from "./source.js";
+import { boardOf, getBoardDetails, getCourse, getMonth, getMonths, getPosts, getStats, getTitleFiles, getTitles, getYearsBefore, timeOf, weiboSearch } from "./source.js";
 
 const main = document.getElementById("main");
 const searchBox = document.querySelector("#top input");
@@ -16,8 +16,13 @@ const rankText = (r) => (r ? `第 ${r}` : "置顶");
 const bestText = (best) => (best ? `最高第 ${best}` : "曾置顶");
 const topicUrl = (month, title) => `#/t/${month}/${encodeURIComponent(title)}`;
 const boardUrl = (time, title) => `#/d/${time}${title ? `/${encodeURIComponent(title)}` : ""}`;
-const failed = (e) =>
-  `<p class="note" role="alert">没有加载出来（${esc(e.message)}）。<button class="act" data-again>再试一次</button></p>`;
+const failed = (e) => {
+  console.error(e);
+  return e.notReady
+    ? `<div class="wait" role="alert"><h1>正在整理<wbr>往年的存档</h1><p>2021 年以来的热搜正在编目，第一次要花几个小时。整理好就能在这里翻看，请稍后再来。</p></div>`
+    : `<p class="note" role="alert">${e.reason || "没有加载出来，可能是网络不太顺。"}<button class="act" data-again>再试一次</button></p>`;
+};
+const problem = (reason) => Object.assign(new Error(reason), { reason });
 
 // Large headlines may only break between words, not inside one.
 const words = window.Intl?.Segmenter && new Intl.Segmenter("zh", { granularity: "word" });
@@ -42,16 +47,23 @@ function changeOf(month, snap, title, rank) {
 
 const row = (month, snap, { title, rank }, url, current) =>
   `<a class="row ${rank > 0 && rank < 4 ? "high" : ""}" href="${esc(url)}" ${current ? 'aria-current="true"' : ""}>
-    <i>${rank || "顶"}</i><span><span class="name">${esc(title)}</span> <small>${changeOf(month, snap, title, rank)}</small></span>
+    <i>${rank || "顶"}</i><span><span class="name">${esc(title)}</span> <small class="change">${changeOf(month, snap, title, rank)}</small></span>
     <small data-heat="${esc(title)}"></small></a>`;
 
 const addHeat = (token, snap) =>
   getBoardDetails(snap)
     .then((details) => {
       if (token !== view) return;
+      const most = Math.max(...[...details.values()].map((d) => d.heat || 0));
       main.querySelectorAll("[data-heat]").forEach((el) => {
-        const { heat } = details.get(el.dataset.heat) || {};
+        const { heat, tag } = details.get(el.dataset.heat) || {};
         if (heat) el.textContent = `${el.dataset.label || ""}${big(heat)}`;
+        const line = el.closest(".row");
+        if (heat) line?.style.setProperty("--bar", `${(100 * heat) / most}%`);
+        const change = line?.querySelector(".change");
+        if (!tag || !change) return;
+        if (change.textContent === "新") change.textContent = "";
+        change.insertAdjacentHTML("beforebegin", seal(tag));
       });
     })
     .catch(() => {});
@@ -168,29 +180,57 @@ const feedHtml = (name) => `<h2>${name}<span class="dim" role="status"></span>
 
 /* ---------- front page ---------- */
 
+const seal = (tag) => `<b class="seal ${tag === "新" ? "new" : ""}">${esc(tag)}</b>`;
+
+/** A small line of the rank over some boards. It breaks where the topic was off the board. */
+function spark(snaps, seen) {
+  const ranks = new Map(seen.map((s) => [s.snap, s.rank]));
+  if (snaps.filter((s) => ranks.has(s)).length < 3) return "";
+  const from = ms(snaps[0].time);
+  const length = ms(snaps[snaps.length - 1].time) - from;
+  const path = coursePath(snaps, ranks, (t) => (100 * (ms(t) - from)) / length, (rank) => 2 + (26 * Math.min(rank, 50)) / 50, 30);
+  return `<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">${path}</svg>`;
+}
+
 async function showHome(token) {
   const months = await getMonths();
   const month = await getMonth(months[months.length - 1]);
   if (token !== view) return;
   const snap = month.snaps[month.snaps.length - 1];
   const board = boardOf(month, snap);
-  const top = board.filter((b) => b.rank).slice(0, 4);
+  const top = board.filter((b) => b.rank).slice(0, 5);
   const rest = board.filter((b) => !top.includes(b));
+  const lately = month.snaps.filter((s) => ms(snap.time) - ms(s.time) <= 864e5);
   const often = [...month.topics]
     .filter(([, seen]) => seen.length > 1 && seen.some((s) => s.rank))
     .sort((a, b) => b[1].length - a[1].length)
     .slice(0, 12);
   const url = (title) => esc(topicUrl(month.month, title));
-  const label = (b) =>
-    `<p class="dim">第 ${b.rank}<span data-heat="${esc(b.title)}" data-label="　热度 "></span></p>`;
+  const heat = (b) => `<span data-heat="${esc(b.title)}" data-label="热度 "></span>`;
   const [lead, ...second] = top;
+  const recent = lead ? month.topics.get(lead.title).filter((s) => lately.includes(s.snap)) : [];
 
   main.innerHTML = `<div class="wrap">
-    <p class="dateline">${dayText(snap.time)}　${weekday(snap.time)}　${snap.time.slice(11)} 存档</p>
-    ${lead ? `<a class="lead" href="${url(lead.title)}">${label(lead)}<h1>${headline(lead.title)}</h1><p class="excerpt" data-excerpt="${esc(lead.title)}" data-length="150"></p></a>` : ""}
-    <div class="second">${second
-      .map((b) => `<a href="${url(b.title)}">${label(b)}<h3>${headline(b.title)}</h3><p class="excerpt" data-excerpt="${esc(b.title)}" data-length="64"></p></a>`)
-      .join("")}</div>
+    <div class="front">
+      ${
+        lead
+          ? `<div class="lead"><a href="${url(lead.title)}">
+        <p class="kicker"><b>头条</b>${timeText(snap.time)} 排第 1　${heat(lead)}</p>
+        <h1>${headline(lead.title)}</h1>
+        <p class="excerpt" data-excerpt="${esc(lead.title)}" data-length="220"></p></a>
+        ${recent.length > 1 ? `<figure><figcaption class="dim">最近一天的排名</figcaption><svg class="chart" role="img" aria-label="头条最近一天的排名"></svg></figure>` : ""}</div>`
+          : ""
+      }
+      <div class="second">${second
+        .map(
+          (b) => `<a href="${url(b.title)}"><i>${b.rank}</i><div><h3>${headline(b.title)}</h3>
+          <p class="facts dim"><span>${changeOf(month, snap, b.title, b.rank)}</span>${heat(b)}</p>
+          <p class="excerpt" data-excerpt="${esc(b.title)}" data-length="46"></p></div>${spark(lately, month.topics.get(b.title))}</a>`
+        )
+        .join("")}</div>
+    </div></div>
+    <div id="years" hidden></div>
+    <div class="wrap">
     <section><h2>榜上其他话题</h2><div class="columns">${rest
       .map((b) => row(month, snap, b, topicUrl(month.month, b.title)))
       .join("")}</div></section>
@@ -198,11 +238,15 @@ async function showHome(token) {
       often.length
         ? `<section><h2>${monthText(month.month)}在榜最多<span class="dim">这个月存了 ${month.snaps.length} 次榜单</span></h2>
       <div class="columns">${often
-        .map(([title, seen]) => `<a class="row plain" href="${url(title)}"><span class="name">${esc(title)}</span><small>${seen.length} 次</small></a>`)
+        .map(
+          ([title, seen]) => `<a class="row plain" style="--bar:${(100 * seen.length) / often[0][1].length}%" href="${url(title)}"><span class="name">${esc(title)}</span><small>${seen.length} 次</small></a>`
+        )
         .join("")}</div></section>`
         : ""
     }</div>`;
+  if (recent.length > 1) chart(main.querySelector(".lead svg"), lately, recent);
   addHeat(token, snap);
+  showYears(token, snap.time.slice(0, 10));
   top.forEach(async ({ title }) => {
     const posts = await getPosts(snap, title).catch(() => []);
     if (token !== view) return;
@@ -219,6 +263,20 @@ async function showHome(token) {
     const length = +el.dataset.length;
     el.textContent = `${best.user}：${text.slice(0, length)}${text.length > length ? "…" : ""}`;
   });
+}
+
+async function showYears(token, day) {
+  const years = await getYearsBefore(day).catch(() => []);
+  if (token !== view || !years.length) return;
+  const box = document.getElementById("years");
+  box.innerHTML = `<div class="wrap"><h2>往年今日<span class="dim">${+day.slice(5, 7)}月${+day.slice(8)}日的热搜</span></h2><div class="grid">${years
+    .map(
+      ([year, titles]) => `<div><a class="year" href="${boardUrl(`${year}${day.slice(4)}`)}">${year}</a>${titles
+        .map((title) => `<a href="${esc(topicUrl(`${year}${day.slice(4, 7)}`, title))}">${headline(title)}</a>`)
+        .join("")}</div>`
+    )
+    .join("")}</div></div>`;
+  box.hidden = false;
 }
 
 /* ---------- search ---------- */
@@ -344,7 +402,7 @@ async function showTopic(token, monthName, title) {
   // A topic can run over the end of a month.
   const all = await getMonths();
   const at = all.indexOf(monthName);
-  if (at < 0) throw new Error("没有这个月份的存档");
+  if (at < 0) throw problem("没有这个月份的存档。");
   const near = await Promise.all([at - 1, at, at + 1].filter((i) => all[i]).map((i) => getMonth(all[i])));
   if (token !== view) return;
   const seen = near.flatMap((m) => m.topics.get(title) || []);
@@ -369,7 +427,7 @@ async function showTopic(token, monthName, title) {
         <a class="act" href="${esc(weiboSearch(title))}" target="_blank" rel="noreferrer">去微博搜索</a>
         ${elsewhere}
       </div>
-      <svg role="img" aria-label="排名随时间变化" hidden></svg>
+      <svg class="chart" role="img" aria-label="排名随时间变化" hidden></svg>
     </div>
     <section class="feed">${feedHtml("当时的微博")}<div id="next"></div></section>
   </div>`;
@@ -429,6 +487,23 @@ async function showTopic(token, monthName, title) {
   await attempt();
 }
 
+/** The line and the area under it. Both break where the topic was off the board. */
+function coursePath(snaps, ranks, x, y, floor) {
+  const parts = [];
+  let part = null;
+  for (const snap of snaps) {
+    const rank = ranks.get(snap);
+    if (rank === undefined) part = null;
+    else {
+      if (!part) parts.push((part = []));
+      part.push([x(snap.time).toFixed(1), y(rank).toFixed(1)]);
+    }
+  }
+  const line = (points) => `M${points.map((p) => p.join(" ")).join("L")}`;
+  return `<path class="area" d="${parts.map((p) => `${line(p)}L${p[p.length - 1][0]} ${floor}L${p[0][0]} ${floor}Z`).join("")}"/>
+    <path class="line" d="${parts.map((p) => line(p) + (p.length < 2 ? "h0.01" : "")).join("")}"/>`;
+}
+
 const watching = new WeakMap();
 function chart(svg, span, seen) {
   watching.get(svg)?.disconnect();
@@ -457,19 +532,9 @@ function chart(svg, span, seen) {
     });
     if (!days.length)
       out += `<text x="${L}" y="${H - 5}">${span[0].time.slice(11)}</text><text x="${W - R}" y="${H - 5}" text-anchor="end">${span[span.length - 1].time.slice(11)}</text>`;
-    // The line breaks where the topic was off the board.
-    let path = "", on = false;
-    for (const snap of span) {
-      const rank = ranks.get(snap);
-      if (rank === undefined) on = false;
-      else {
-        path += `${on ? "L" : "M"}${x(ms(snap.time)).toFixed(1)} ${y(rank).toFixed(1)}`;
-        on = true;
-      }
-    }
-    out += `<path d="${path}" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-linejoin="round"/>`;
+    out += coursePath(span, ranks, (t) => x(ms(t)), y, H - B);
     for (const { snap, rank } of seen)
-      out += `<circle cx="${x(ms(snap.time))}" cy="${y(rank)}" r="${snap === best.snap ? 4 : 2}" fill="var(--ink)"><title>${timeText(snap.time)}，${rankText(rank)}</title></circle>`;
+      out += `<circle cx="${x(ms(snap.time))}" cy="${y(rank)}" r="${snap === best.snap ? 5 : seen.length > 60 ? 0 : 2}"><title>${timeText(snap.time)}，${rankText(rank)}</title></circle>`;
     const bx = x(ms(best.snap.time));
     out += `<text class="peak" x="${bx}" y="${y(best.rank) - 10}" text-anchor="${bx > W - 60 ? "end" : bx < 60 ? "start" : "middle"}">${rankText(best.rank)}</text>`;
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -502,7 +567,7 @@ async function showBoard(token, time, title) {
   const board = boardOf(month, snap);
   const reading = title && board.find((b) => b.title === title);
   const shown = reading || board.find((b) => b.rank === 1) || board[0];
-  if (!shown) throw new Error("这一榜是空的");
+  if (!shown) throw problem("这一榜是空的。");
   const place = board.indexOf(shown);
 
   // Going a day back from the first one of a month leads to the last one of the month before.
@@ -676,6 +741,26 @@ document.querySelector("#top form").onsubmit = (e) => {
   search();
   searchBox.blur();
 };
+
+/* ---------- masthead ---------- */
+
+function lunar(day) {
+  try {
+    const date = new Intl.DateTimeFormat("zh-CN-u-ca-chinese", { dateStyle: "long", timeZone: "UTC" }).format(new Date(ms(day)));
+    return date.match(/\D{2}年\D+$/)?.[0] || "";
+  } catch {
+    return "";
+  }
+}
+function masthead(day, stats) {
+  const [left, right] = document.querySelectorAll("#top .ear");
+  const old = lunar(day);
+  left.innerHTML = `<b>${dayText(day)}</b><span>${weekday(day)}</span>${old ? `<span>农历${old}</span>` : ""}`;
+  if (stats)
+    right.innerHTML = `<b>第 ${stats.snaps.toLocaleString("en")} 次存档</b><span>收录 ${stats.topics.toLocaleString("en")} 个话题</span><span>${monthText(stats.first.slice(0, 7))}起</span>`;
+}
+masthead(new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10));
+getStats().then((stats) => masthead(stats.last.slice(0, 10), stats)).catch(() => {});
 
 addEventListener("hashchange", route);
 route();

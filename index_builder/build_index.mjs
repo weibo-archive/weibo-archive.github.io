@@ -6,6 +6,10 @@
 //   titles.json    { "2025": version, "2026-12": version, ... }
 //   titles/2025.json   { "version", "months": { "2025-01": { titles, first, times, best } } }
 //
+//   stats.json     { "snaps", "topics", "first", "last" }, how much there is and from when
+//   years/12.json  { "12-25": { "2021": [title, ...], ... }, ... }, the leading topics of
+//                  that day in every year, for "on this day"
+//
 // The month files of all years are too much to download for a search, so titles/
 // repeats only what a search shows. Every finished year is one file, and the newest
 // year has a file a month, because only its last one keeps changing. Topics are in
@@ -166,6 +170,42 @@ function updateTitles(months, month, changed) {
     for (const name of Object.keys(old)) if (!versions[name]) rmSync(join(out, 'titles', `${name}.json`), { force: true });
 }
 
+/** Writes what is taken from all months together. */
+function summarize() {
+    const months = readJson(join(out, 'months.json'), []);
+    const all = new Set();
+    const years = {};
+    const times = [];
+    let count = 0;
+    for (const month of months) {
+        const { snaps, topics } = readJson(join(out, `${month}.json`));
+        if (!snaps.length) continue;
+        const days = snaps.map(id => new Date(timeOf(id) + 8 * 3600e3).toISOString());
+        count += snaps.length;
+        times.push(days[0], days[days.length - 1]);
+        const points = new Map();
+        for (const [title, flat] of Object.entries(topics)) {
+            all.add(title);
+            for (let i = 0, snap = 0; i < flat.length; i += 2) {
+                snap += flat[i];
+                const rank = flat[i + 1];
+                if (!rank || rank > 50) continue; // Pinned ones are placed by hand.
+                const day = days[snap].slice(5, 10);
+                if (!points.has(day)) points.set(day, new Map());
+                points.get(day).set(title, (points.get(day).get(title) ?? 0) + 51 - rank);
+            }
+        }
+        const file = years[month.slice(5)] ??= {};
+        for (const [day, titles] of [...points].sort())
+            (file[day] ??= {})[month.slice(0, 4)] = [...titles].sort((a, b) => b[1] - a[1]).slice(0, 3).map(t => t[0]);
+    }
+    mkdirSync(join(out, 'years'), { recursive: true });
+    for (const [month, days] of Object.entries(years)) writeFileSync(join(out, 'years', `${month}.json`), JSON.stringify(days));
+    times.sort();
+    const [first, last] = [times[0], times[times.length - 1]].map(t => t?.slice(0, 16));
+    writeFileSync(join(out, 'stats.json'), JSON.stringify({ snaps: count, topics: all.size, first, last }));
+}
+
 mkdirSync(out, { recursive: true });
 for (const repo of repos) {
     const name = basename(repo).replace(/\.git$/, '');
@@ -219,4 +259,5 @@ for (const repo of repos) {
         console.log(`${name} ${month}: ${snaps.length} snapshots (${snaps.length - before} new), ${seen.size} topics`);
     }
 }
+summarize();
 if (failed) console.error(`${failed} boards could not be read`);
