@@ -110,12 +110,12 @@ export class Client {
       if (expired) {
         if (renewed) throw new RequestFailed('needs login');
         renewed = true;
-        this.log('visitor identity expired, getting a new one');
+        this.log('访客身份过期，重新领一个');
         await this.#becomeVisitor();
         continue;
       }
       if (attempt === BACKOFF_SECONDS.length) throw new RequestFailed(refused);
-      this.log(`${refused}, waiting ${BACKOFF_SECONDS[attempt]}s`);
+      this.log(`被拒绝（${refused}），等 ${BACKOFF_SECONDS[attempt]} 秒再试`);
       await this.wait(BACKOFF_SECONDS[attempt++] * 1000);
     }
   }

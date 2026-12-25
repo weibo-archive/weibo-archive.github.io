@@ -1,4 +1,4 @@
-import { Blocked, RequestFailed, sleep } from './client.js';
+import { Blocked, RequestFailed } from './client.js';
 import { counts, parseBoard, parseComments, parsePost, postsIn } from './parse.js';
 import { beijing, dayOf, runOf } from './time.js';
 
@@ -17,152 +17,164 @@ export const urls = {
 /** Too large a share of missing requests makes a run a failed one. */
 const MAX_MISSED_SHARE = 0.1;
 
+/** A topic that was begun in time may go on for this long after it. */
+const GRACE_MINUTES = 2;
+
 const minutes = (n) => n * 60_000;
 
 /**
- * One run: the hot search board every few minutes and, in between, the posts,
- * long texts and comments of every topic on it. Everything found is written,
- * also when Weibo stops answering halfway.
+ * One run: the hot search board once, then the topics that need it. Those are,
+ * in this order, the ones the previous run had no time for, the ones that are
+ * new on the board, and the ones last crawled `refreshHours` ago or longer.
+ * Everything found is written, also when Weibo stops answering halfway.
  */
 export async function crawl({
-  client, store, boards = 6, boardMinutes = 10, contentMinutes = 55, maxTopics = Infinity,
-  now = () => new Date(), wait = sleep, stopped = () => false, log = console.log,
+  client, store, contentMinutes = 8, refreshHours = 4, commentedPosts = 3, maxTopics = Infinity,
+  now = () => new Date(), stopped = () => false, log = console.log,
 }) {
   const startedAt = now().getTime();
   const start = beijing(now());
   const day = dayOf(start);
   const run = runOf(start);
   const seen = store.seen(day);
+  const { crawledAt, left: leftBefore } = store.history(day);
 
-  const topics = new Map(); // title -> { title, rank, hot, realtime }
-  const found = new Map(); // post id -> { m, topic, seen }, in the order found
+  const topics = [];
   const posts = [];
   const comments = [];
   const missed = [];
-  let boardsTaken = 0;
-  let boardsFailed = 0;
   let requested = 0;
   let stopReason;
 
   const elapsed = () => now().getTime() - startedAt;
-  const boardDueIn = () => (boardsTaken < boards ? boardsTaken * minutes(boardMinutes) - elapsed() : Infinity);
 
   async function takeBoard() {
-    boardsTaken = Math.max(boardsTaken, Math.floor(elapsed() / minutes(boardMinutes))) + 1;
-    const at = beijing(now());
     try {
       const board = parseBoard(await client.get(urls.board));
-      store.appendBoard(dayOf(at), { at, ...board });
-      for (const { title, rank, ad } of board.hot) {
-        if (!ad && !topics.has(title) && topics.size < maxTopics) topics.set(title, { title, rank, hot: [], realtime: [] });
-      }
-      log(`board ${at}: ${board.hot.length} titles`);
+      store.appendBoard(day, { at: start, ...board });
+      log(`热搜榜：${board.hot.length} 条`);
+      return board.hot.filter((item) => !item.ad);
     } catch (error) {
-      boardsFailed++;
-      store.appendBoard(dayOf(at), { at, error: error.message });
-      log(`board ${at} failed: ${error.message}`);
-      if (error instanceof Blocked) throw error;
-    }
-  }
-
-  /** Fetches one thing for the content part. Returns undefined, and notes it, when that fails. */
-  async function get(what, key, url) {
-    if (stopped()) throw new Blocked('asked to stop');
-    if (boardDueIn() <= 0) await takeBoard();
-    requested++;
-    if (elapsed() > minutes(contentMinutes)) {
-      missed.push({ what, key, why: 'out of time' });
+      if (error instanceof Blocked) stopReason = error.message;
+      store.appendBoard(day, { at: start, error: error.message });
+      log(`热搜榜失败：${error.message}`);
       return undefined;
     }
-    try {
-      return await client.get(url);
-    } catch (error) {
-      missed.push({ what, key, why: error.message });
-      if (error instanceof RequestFailed) return undefined;
-      throw error;
-    }
   }
 
-  async function crawlTopic(topic) {
-    for (const list of ['hot', 'realtime']) {
-      const data = await get(`topic_${list}`, topic.title, urls[list](topic.title));
-      for (const m of postsIn(data)) {
-        const id = String(m.id);
-        const old = seen.get(id);
-        const isNew = !old || (m.edit_count ?? 0) > old.edits || (old.truncated && old.run !== run);
-        if (isNew) {
-          seen.set(id, { ...old, run, edits: m.edit_count ?? 0, truncated: Boolean(m.isLongText) });
-          found.set(id, { m, topic: topic.title, seen: beijing(now()), store: true });
-        } else if (!found.has(id)) {
-          found.set(id, { m, store: false });
-        }
-        topic[list].push({ id, run: seen.get(id).run, ...counts(m) });
+  /** Which topics to crawl now, most urgent first. */
+  function choose(board) {
+    const rankOf = new Map(board.map(({ title, rank }) => [title, rank]));
+    const age = (title) => startedAt - crawledAt.get(title);
+    const leftover = leftBefore.filter((title) => !crawledAt.has(title));
+    const fresh = board.map((item) => item.title).filter((title) => !crawledAt.has(title));
+    const stale = board
+      .map((item) => item.title)
+      // A few minutes of slack, as no two runs start at the same minute.
+      .filter((title) => crawledAt.has(title) && age(title) >= minutes(refreshHours * 60 - 10))
+      .sort((a, b) => age(b) - age(a));
+    log(`要抓的话题：上次没抓完 ${leftover.length} 个，新上榜 ${fresh.filter((t) => !leftover.includes(t)).length} 个，更新 ${stale.length} 个`);
+    return [...new Set([...leftover, ...fresh, ...stale])].map((title) => ({ title, rank: rankOf.get(title) }));
+  }
+
+  /** Fetches one thing. Returns undefined, and notes it, when that fails. */
+  async function get(what, key, url) {
+    requested++;
+    if (!stopReason && stopped()) stopReason = 'asked to stop';
+    let why = stopReason;
+    if (!why && elapsed() > minutes(contentMinutes + GRACE_MINUTES)) why = 'out of time';
+    if (!why) {
+      try {
+        return await client.get(url);
+      } catch (error) {
+        if (error instanceof Blocked) stopReason = error.message;
+        else if (!(error instanceof RequestFailed)) throw error;
+        why = error.message;
+        log(`  没抓到 ${what} ${key}：${why}`);
       }
     }
+    missed.push({ what, key, why });
+    return undefined;
   }
 
-  const done = { topics: new Set(), posts: new Set(), comments: new Set() };
+  /** Returns whether anything came back at all. */
+  async function crawlTopic({ title, rank }) {
+    const before = { posts: posts.length, comments: comments.length, missed: missed.length };
+    const pages = {
+      hot: await get('topic_hot', title, urls.hot(title)),
+      realtime: await get('topic_realtime', title, urls.realtime(title)),
+    };
+    if (pages.hot === undefined && pages.realtime === undefined) return false;
 
-  function savePost(id, { m, topic, seen: at }, longText) {
-    if (done.posts.has(id)) return;
-    done.posts.add(id);
-    posts.push(parsePost(m, { seen: at, topic, longText }));
-  }
-
-  async function content() {
-    // Later boards add topics, so go round until nothing is left.
-    for (;;) {
-      const topic = [...topics.values()].find((t) => !done.topics.has(t.title));
-      if (topic) {
-        done.topics.add(topic.title);
-        await crawlTopic(topic);
-        continue;
-      }
-      const post = [...found].find(([id, f]) => f.store && !done.posts.has(id));
-      if (post) {
-        const [id, f] = post;
-        const data = f.m.isLongText ? await get('long_text', id, urls.longText(id)) : undefined;
-        savePost(id, f, data?.longTextContent);
-        continue;
-      }
-      const commented = [...found].find(([id, { m }]) => !done.comments.has(id) && wantsComments(m, seen.get(id)));
-      if (!commented) return;
-      const [id, { m }] = commented;
-      done.comments.add(id);
-      const data = await get('comments', id, urls.comments(id));
-      if (data?.data?.length) comments.push(parseComments(data, m, beijing(now())));
+    const hot = postsIn(pages.hot);
+    const hotIds = new Set(hot.map((m) => String(m.id)));
+    const at = beijing(now());
+    for (const m of new Map([...hot, ...postsIn(pages.realtime)].map((m) => [String(m.id), m])).values()) {
+      const id = String(m.id);
+      const old = seen.get(id);
+      const edits = m.edit_count ?? 0;
+      if (old && edits <= old.edits && !(old.truncated && hotIds.has(id))) continue;
+      // Long texts cost a request each, so the passing realtime posts keep their first lines only.
+      const expand = m.isLongText && (hotIds.has(id) || (old && !old.truncated));
+      const longText = expand ? (await get('long_text', id, urls.longText(id)))?.longTextContent : undefined;
+      const post = parsePost(m, { seen: at, topic: title, longText });
+      posts.push(post);
+      seen.set(id, { ...old, run, edits, truncated: Boolean(post.truncated) });
     }
+
+    const discussed = hot
+      .filter((m) => m.comments_count > 0)
+      .sort((a, b) => b.comments_count - a.comments_count)
+      .slice(0, commentedPosts)
+      .filter((m) => wantsComments(m, seen.get(String(m.id))));
+    for (const m of discussed) {
+      const data = await get('comments', String(m.id), urls.comments(m.id));
+      if (!data?.data?.length) continue;
+      const row = parseComments(data, m, beijing(now()));
+      comments.push(row);
+      seen.get(row.post).commentTotal = row.total;
+    }
+
+    const list = (data) => postsIn(data).map((m) => ({ id: String(m.id), run: seen.get(String(m.id)).run, ...counts(m) }));
+    topics.push({ title, rank, hot: list(pages.hot), realtime: list(pages.realtime) });
+    log(`  新微博 ${posts.length - before.posts} 条，热评 ${comments.length - before.comments} 组` +
+      (missed.length > before.missed ? `，没抓到 ${missed.length - before.missed} 项` : ''));
+    return true;
   }
 
+  const board = await takeBoard();
+  const queue = choose(board ?? []).slice(0, maxTopics);
+  const left = [];
   try {
-    await takeBoard();
-    for (;;) {
-      await content();
-      const due = boardDueIn();
-      if (due === Infinity || stopped()) break;
-      await wait(Math.min(Math.max(due, 0), 5000));
-      if (boardDueIn() <= 0) await takeBoard();
+    for (const [i, topic] of queue.entries()) {
+      if (stopReason || stopped() || elapsed() > minutes(contentMinutes)) {
+        left.push(...queue.slice(i));
+        break;
+      }
+      log(`话题 ${i + 1}/${queue.length} ${topic.title}`);
+      if (!(await crawlTopic(topic))) left.push(topic);
     }
   } catch (error) {
+    // A bug or an answer of an unknown shape. Keep what there is, and fail.
     stopReason = error.message;
-    log(`stopped early: ${error.message}`);
-    if (!(error instanceof Blocked)) log(error.stack);
+    log(error.stack);
   }
 
-  // Posts whose long text was never asked for still have their first lines.
-  for (const [id, f] of found) if (f.store) savePost(id, f);
-
-  const ok = !stopReason && boardsFailed <= boards / 2 && topics.size > 0 && missed.length <= requested * MAX_MISSED_SHARE;
-  const summary = { start, end: beijing(now()), ok, ...(stopReason && { stopped: stopReason }), topics: [...topics.values()], missed };
+  const ok = Boolean(board) && !stopReason && missed.length <= requested * MAX_MISSED_SHARE;
+  const summary = {
+    start, end: beijing(now()), ok, ...(stopReason && { stopped: stopReason }),
+    topics, left: left.map((topic) => topic.title), missed,
+  };
   store.writeRun(day, run, { ...summary, posts, comments });
-  log(`${ok ? 'ok' : 'FAILED'}: ${topics.size} topics, ${posts.length} posts, ${comments.length} comment lists, ` +
-    `${missed.length} of ${requested} missed, ${boardsFailed} boards failed`);
+  if (stopReason) log(`提前结束：${stopReason}`);
+  if (left.length) log(`没来得及抓的话题：${left.length} 个，下次优先`);
+  log(`${ok ? '完成' : '失败'}：${topics.length} 个话题，${posts.length} 条微博，${comments.length} 组热评，` +
+    `${requested} 次请求中 ${missed.length} 次没抓到，用时 ${Math.round(elapsed() / 1000)} 秒`);
   return summary;
 }
 
 /** Once a day per post, and again when the discussion has at least doubled. */
 function wantsComments(m, { commentTotal } = {}) {
-  if (!m.comments_count) return false;
   if (commentTotal === undefined) return true;
   return m.comments_count >= commentTotal * 2 && m.comments_count >= commentTotal + 20;
 }

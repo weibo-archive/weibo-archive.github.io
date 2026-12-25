@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { dayBefore } from './time.js';
 
 const jsonl = (rows) => rows.map((row) => JSON.stringify(row) + '\n').join('');
 
@@ -32,6 +33,25 @@ export class Store {
     return seen;
   }
 
+  /**
+   * Which topics the runs of this day and the day before have crawled:
+   * title -> time of the last one, and the titles the latest run had no time for.
+   */
+  history(day) {
+    const crawledAt = new Map();
+    let left = [];
+    for (const d of [dayBefore(day), day]) {
+      const dir = path.join(this.root, 'runs', d);
+      if (!fs.existsSync(dir)) continue;
+      for (const name of fs.readdirSync(dir).sort()) {
+        const run = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+        for (const { title } of run.topics) crawledAt.set(title, Date.parse(run.start));
+        left = run.left ?? [];
+      }
+    }
+    return { crawledAt, left };
+  }
+
   appendBoard(day, row) {
     fs.appendFileSync(this.#file('boards', `${day}.jsonl`), JSON.stringify(row) + '\n');
     this.#updateDay(day, ({ boards }) => {
@@ -44,11 +64,11 @@ export class Store {
     fs.writeFileSync(this.#file('posts', day, `${run}.jsonl`), jsonl(posts));
     fs.writeFileSync(this.#file('comments', day, `${run}.jsonl`), jsonl(comments));
     fs.writeFileSync(this.#file('runs', day, `${run}.json`), JSON.stringify({ v: 1, run, ...summary }) + '\n');
-    const { start, end, ok, topics, missed } = summary;
+    const { start, end, ok, topics, left, missed } = summary;
     this.#updateDay(day, ({ runs }) => {
       runs.push({
         run, start, end, ok,
-        topics: topics.length, posts: posts.length, comments: comments.length, missed: missed.length,
+        topics: topics.length, posts: posts.length, comments: comments.length, left: left.length, missed: missed.length,
       });
     });
   }

@@ -9,13 +9,12 @@ name: Crawl
 
 on:
   schedule:
-    # Off the full hour, which is when GitHub delays or drops scheduled runs.
+    # How often: every half hour. Off the full hour, which is when GitHub delays
+    # or drops scheduled runs.
     - cron: '7,37 * * * *'
   workflow_dispatch:
 
-# A run takes about an hour. The next one waits here and starts when it ends, so
-# a late or dropped trigger rarely leaves a gap. GitHub keeps only one waiting
-# run and marks the others as cancelled, which is fine.
+# Two runs at once would push over each other.
 concurrency:
   group: crawl
   cancel-in-progress: false
@@ -23,10 +22,16 @@ concurrency:
 permissions:
   contents: write
 
+env:
+  # How long one run looks for new things. What is left over goes to the next run.
+  MINUTES: 8
+  # When a topic that is still on the board is crawled again.
+  REFRESH_HOURS: 4
+
 jobs:
   crawl:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 25
     steps:
       - name: Get the crawler
         uses: actions/checkout@v7
@@ -39,13 +44,14 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           today=$(TZ=Asia/Shanghai date +%F)
-          tomorrow=$(TZ=Asia/Shanghai date -d tomorrow +%F)
+          yesterday=$(TZ=Asia/Shanghai date -d yesterday +%F)
           git clone --quiet --depth 1 --filter=blob:none --no-checkout \
             "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" data
           cd data
-          for day in "$today" "$tomorrow"; do
-            printf '/days/%s.json\n/boards/%s.jsonl\n/posts/%s/\n/comments/%s/\n' "$day" "$day" "$day" "$day"
-          done | git sparse-checkout set --no-cone --stdin
+          # The runs of both days say which topics have been crawled lately.
+          git sparse-checkout set --no-cone \
+            "/runs/$yesterday/" "/runs/$today/" "/days/$today.json" \
+            "/boards/$today.jsonl" "/posts/$today/" "/comments/$today/"
           git checkout --quiet
 
       - uses: actions/setup-node@v7
@@ -54,8 +60,8 @@ jobs:
 
       - name: Crawl
         run: |
-          npm ci --prefix code/crawler
-          node code/crawler/src/main.js --out data
+          npm ci --prefix code/crawler --no-audit --no-fund --loglevel=error
+          node code/crawler/src/main.js --out data --minutes "$MINUTES" --refresh-hours "$REFRESH_HOURS"
 
       - name: Commit
         if: always()

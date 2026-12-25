@@ -9,7 +9,7 @@ git config user.email 'github-actions[bot]@users.noreply.github.com'
 git add --sparse --all days boards runs posts comments
 if git diff --cached --quiet; then
   echo 'nothing to commit'
-  exit 1
+  exit 0
 fi
 git commit --quiet -m "记录于 $(TZ=Asia/Shanghai date '+%Y/%m/%d %H:%M')"
 
