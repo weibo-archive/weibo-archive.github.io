@@ -1,4 +1,4 @@
-import { boardOf, getBoardDetails, getCourse, getDays, getFirsts, getLongest, getMonth, getMonths, getPosts, getStats, getTitleFiles, getTitles, getYearsBefore, timeOf, weiboSearch } from "./source.js";
+import { boardOf, getBoardDetails, getCourse, getDays, getListed, getLongest, getMonth, getMonths, getPosts, getStats, getTitleFiles, getTitles, getYearsBefore, timeOf, weiboSearch } from "./source.js";
 
 const main = document.getElementById("main");
 const searchBox = document.querySelector("#top input");
@@ -240,32 +240,50 @@ async function showRanking(token, wanted) {
 
 /* ---------- front page ---------- */
 
+/** Which topics stand together on the front page, by their best rank. */
+const GROUPS = [
+  ["上过第一", (best) => best === 1],
+  ["最高第 2 到 10", (best) => best > 1 && best <= 10],
+  ["最高第 11 到 20", (best) => best > 10 && best <= 20],
+  ["最高第 21 到 50", (best) => best > 20],
+  ["只在置顶出现过", (best) => !best],
+];
+
 async function showHome(token) {
   const months = await getMonths();
   const month = await getMonth(months[months.length - 1]);
-  if (token !== view) return;
   const snap = month.snaps[month.snaps.length - 1];
-  const board = boardOf(month, snap);
-  const [lead, ...others] = board.filter((b) => b.rank).slice(0, 20);
-  const url = (title) => esc(topicUrl(month.month, title));
-  const link = (b) => `<a href="${url(b.title)}"><i>${b.rank}</i><span>${headline(b.title)}</span></a>`;
+  // A day back from the newest board, and not since midnight, or most would be gone in the morning.
+  const from = new Date(ms(snap.time) - DAY).toISOString().slice(0, 16);
+  const before = from.slice(0, 7) < month.month && months[months.length - 2];
+  const around = [...(before ? [await getMonth(before)] : []), month];
+  const listed = await getListed(around, around.flatMap((m) => m.snaps).filter((s) => s.time > from));
+  if (token !== view) return;
+  const board = new Set(boardOf(month, snap).map((b) => b.title));
+  const lead = boardOf(month, snap).find((b) => b.rank);
+  const topics = [...listed]
+    .map(([title, topic]) => ({ title, ...topic }))
+    .filter((t) => t.title !== lead?.title)
+    // What is still on the board comes first in its group.
+    .sort((a, b) => board.has(b.title) - board.has(a.title) || a.best - b.best || b.times - a.times);
+  const link = (t) => `<a ${board.has(t.title) ? "" : 'class="gone"'} href="${esc(topicUrl(t.month, t.title))}">${headline(t.title)}</a>`;
 
-  // One leading story. Everything after it is only a title, and smaller the further down.
+  // Every topic of the day once, and nothing but its title.
   main.innerHTML = `<div class="wrap front">
     ${
       lead
-        ? `<a class="lead" href="${url(lead.title)}">
+        ? `<a class="lead" href="${esc(topicUrl(month.month, lead.title))}">
       <p class="dim">${dayText(snap.time)} ${snap.time.slice(11, 16)}　热搜第一</p>
       <h1>${headline(lead.title)}</h1>
       <p class="excerpt"></p></a>`
         : ""
     }
-    <div class="second">${others.slice(0, 4).map(link).join("")}</div>
-    <div class="third">${others.slice(4).map(link).join("")}</div>
-    <a class="act" href="${boardUrl(snap.time)}">看完整榜单，共 ${board.length} 条</a>
-    <section id="firsts" hidden></section>
+    <p class="about dim"><span>近一天上过热搜的共 ${listed.size} 个话题，灰色的已经下榜。</span><a class="act" href="${boardUrl(snap.time)}">只看 ${snap.time.slice(11, 16)} 的榜单</a></p>
+    ${GROUPS.map(([name, test]) => {
+      const its = topics.filter((t) => test(t.best));
+      return its.length ? `<section class="group"><h2>${name}<span class="dim">${its.length}</span></h2><div>${its.map(link).join("")}</div></section>` : "";
+    }).join("")}
     <section id="years" hidden></section></div>`;
-  showFirsts(token, months, month, lead?.title);
   showYears(token, snap.time.slice(0, 10));
   if (!lead) return;
   const posts = await getPosts(snap, lead.title).catch(() => []);
@@ -285,40 +303,6 @@ async function showHome(token) {
     main.querySelector(".excerpt").textContent = line.length > 84 ? `${line.slice(0, 84)}…` : line; // Two lines when wide.
     return;
   }
-}
-
-/**
- * What was first on the board within a day and is not any more. A day back from the
- * newest board, and not since midnight, or there would be nothing in the morning.
- */
-const FIRSTS_SHOWN = 12;
-async function showFirsts(token, months, month, lead) {
-  const now = month.snaps[month.snaps.length - 1].time;
-  const from = new Date(ms(now) - DAY).toISOString().slice(0, 16);
-  // On the first of a month, the day before is in another file.
-  const before = from.slice(0, 7) < month.month && months[months.length - 2];
-  const around = [...(before ? [await getMonth(before).catch(() => null)] : []), month].filter(Boolean);
-  const firsts = await getFirsts(around, around.flatMap((m) => m.snaps).filter((s) => s.time >= from));
-  if (token !== view) return;
-  const list = [...firsts].filter(([title]) => title !== lead).sort(([, a], [, b]) => (a < b ? 1 : -1));
-  if (!list.length) return;
-  const box = document.getElementById("firsts");
-  const rest = list.length - FIRSTS_SHOWN;
-  box.innerHTML = `<h2>近一天上过第一</h2>${list
-    .map(
-      ([title, time], i) => `<a href="${esc(topicUrl(time.slice(0, 7), title))}" ${i < FIRSTS_SHOWN ? "" : "hidden"}>
-      <i>${time.slice(0, 10) === now.slice(0, 10) ? "" : "昨天 "}${time.slice(11)}</i><span>${headline(title)}</span></a>`
-    )
-    .join("")}${rest > 0 ? `<button class="act">再显示 ${rest} 个</button>` : ""}`;
-  const button = box.querySelector("button");
-  if (button)
-    button.onclick = () => {
-      const more = box.querySelectorAll("a[hidden]");
-      more.forEach((a) => (a.hidden = false));
-      button.remove();
-      more[0].focus({ preventScroll: true });
-    };
-  box.hidden = false;
 }
 
 async function showYears(token, day) {
