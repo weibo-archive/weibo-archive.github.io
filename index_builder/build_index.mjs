@@ -7,7 +7,8 @@
 //   titles/2025.json   { "version", "months": { "2025-01": { titles, first, times, best } } }
 //
 //   stats.json     { "snaps", "topics", "first", "last" }, how much there is and from when
-//   days.json      { "2021-09": [0, 0, 0, 5, 24, ...], ... }, snapshots on each day of a month
+//   days.json      { "2021-09": [0, 0, 0, 5, 24, ...], ... }, snapshots on each day of a month,
+//                  without the latest board if it is only there for now
 //   longest/2026.json   { "2026": period, "2026-12": period, ... }, topics by time on the board
 //   longest/week.json   the period of the last 7 days
 //                  A period is { "from", "to", "covered", "topics": [[title, minutes, month], ...] }
@@ -30,6 +31,8 @@
 // The new crawler takes a board every 30 minutes, which would make the index too
 // large to search in. So only the first board of each hour is a snapshot. A topic
 // that was missing there but listed later in the same hour gets its best rank + 100.
+// The very latest board is a snapshot too, so that the page can show it, until a
+// newer one comes in.
 //
 //   node build_index.mjs <index folder> <repo> ... [--month=2027-01 ...]
 //
@@ -109,23 +112,32 @@ const newData = (repo, names, name) => {
             const done = [...known.keys()].filter(id => id.startsWith(`${name}/`)).map(id => id.split('/')[1].slice(0, 10));
             const last = done.sort().pop() ?? '';
             const missing = days.filter(d => d.startsWith(month) && (d >= last || !done.includes(d)));
+            // They are read again, and may no longer have the latest board.
+            for (const id of known.keys()) if (missing.some(d => id.startsWith(`${name}/${d}`))) known.delete(id);
             withFiles(repo, missing.map(d => `boards/${d}.jsonl`), (path, text) => {
-                const hours = new Map();
+                const boards = [];
                 text.split('\n').forEach((line, i) => {
                     if (!line) return;
                     try {
                         const { at, hot } = JSON.parse(line);
                         if (!hot) return; // Not fetched, the line has the reason.
-                        const hour = at.slice(0, 13);
                         const board = hot.filter(t => !t.ad && (t.pinned || t.rank)).map(t => [t.title, t.pinned ? 0 : t.rank]);
-                        if (!hours.has(hour)) hours.set(hour, { id: `${name}/${at.slice(0, 16)}`, board, later: new Map() });
+                        boards.push({ id: `${name}/${at.slice(0, 16)}`, hour: at.slice(0, 13), board });
+                    } catch (error) {
+                        skip(`${path}:${i + 1}`, error);
+                    }
+                });
+                const isNewest = path === `boards/${days.at(-1)}.jsonl`;
+                const hours = new Map();
+                boards.forEach(({ id, hour, board }, i) => {
+                    if (!hours.has(hour)) hours.set(hour, { id, board, later: new Map() });
+                    else if (isNewest && i === boards.length - 1) hours.set('latest', { id, board, later: new Map() });
+                    else {
                         const { board: first, later } = hours.get(hour);
                         for (const [title, rank] of board) {
                             if (first.some(b => b[0] === title)) continue;
                             later.set(title, Math.min(rank + 100, later.get(title) ?? Infinity));
                         }
-                    } catch (error) {
-                        skip(`${path}:${i + 1}`, error);
                     }
                 });
                 for (const { id, board, later } of hours.values()) known.set(id, [...board, ...later]);
@@ -266,11 +278,15 @@ function summarize() {
         const { snaps, topics } = readJson(join(out, `${month}.json`));
         if (!snaps.length) continue;
         const days = snaps.map(id => new Date(timeOf(id) + 8 * 3600e3).toISOString());
-        count += snaps.length;
+        // The latest board may only be there until the next one. Counting it would
+        // make the numbers go up and down.
+        const passing = month === filled.at(-1) && snaps.at(-1).startsWith('data-') && days.at(-2)?.slice(0, 13) === days.at(-1).slice(0, 13);
+        const lasting = passing ? days.slice(0, -1) : days;
+        count += lasting.length;
         longest.add(month, { snaps, topics }, first, last);
         if (filled.slice(-2).includes(month)) recent.push({ month, snaps, topics });
         perDay[month] = Array(new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).getUTCDate()).fill(0);
-        for (const day of days) perDay[month][day.slice(8, 10) - 1]++;
+        for (const day of lasting) perDay[month][day.slice(8, 10) - 1]++;
         const points = new Map();
         for (const [title, flat] of Object.entries(topics)) {
             all.add(title);

@@ -63,6 +63,27 @@ jobs:
         if: always()
         run: code/crawler/scripts/commit.sh data
 
+  index:
+    # What the page searches in and shows first. It is kept in the "index" branch
+    # of this repository. When this fails, the crawl and the next run go on.
+    needs: crawl
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get the index builder
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.CRAWLER_REPOSITORY || 'weibo-archive/weibo-archive.github.io' }}
+          path: code
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Update the index
+        env:
+          TOKEN: ${{ github.token }}
+        run: code/index_builder/update.sh "$GITHUB_REPOSITORY"
+
   next:
     # Also after a failure, so that one bad run does not end the chain.
     needs: crawl

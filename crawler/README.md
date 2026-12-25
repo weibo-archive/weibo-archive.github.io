@@ -41,7 +41,7 @@ node src/main.js --out <数据仓库>                     # 正常一轮，最�
 
 GitHub 自带的定时不可靠，所以每轮结束后由 `crawl-next.yml` 等 25 分钟再启动下一轮，等待时不占用运行机器。定时只用来在接力断掉时重新接上。
 
-网站仓库的索引用同样的办法，环境叫 `wait-index`，等 175 分钟。
+每轮抓完还会接着更新网站的索引，存在数据仓库的 `index` 分支。新仓库要先从上一年的仓库复制这个分支，见[根目录的 README](../README.md)。索引失败不影响抓取和下一轮。
 
 推送用数据仓库自带的 token，不用另外建。爬虫代码默认取自 `weibo-archive/weibo-archive.github.io`；要换地方，在数据仓库里设变量 `CRAWLER_REPOSITORY`。
 
