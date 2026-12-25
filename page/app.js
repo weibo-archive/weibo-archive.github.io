@@ -1,4 +1,4 @@
-import { boardOf, getBoardDetails, getCourse, getDays, getLongest, getMonth, getMonths, getPosts, getStats, getTitleFiles, getTitles, getYearsBefore, timeOf, weiboSearch } from "./source.js";
+import { boardOf, getBoardDetails, getCourse, getDays, getFirsts, getLongest, getMonth, getMonths, getPosts, getStats, getTitleFiles, getTitles, getYearsBefore, timeOf, weiboSearch } from "./source.js";
 
 const main = document.getElementById("main");
 const searchBox = document.querySelector("#top input");
@@ -263,7 +263,9 @@ async function showHome(token) {
     <div class="second">${others.slice(0, 4).map(link).join("")}</div>
     <div class="third">${others.slice(4).map(link).join("")}</div>
     <a class="act" href="${boardUrl(snap.time)}">看完整榜单，共 ${board.length} 条</a>
+    <section id="firsts" hidden></section>
     <section id="years" hidden></section></div>`;
+  showFirsts(token, months, month, lead?.title);
   showYears(token, snap.time.slice(0, 10));
   if (!lead) return;
   const posts = await getPosts(snap, lead.title).catch(() => []);
@@ -283,6 +285,40 @@ async function showHome(token) {
     main.querySelector(".excerpt").textContent = line.length > 84 ? `${line.slice(0, 84)}…` : line; // Two lines when wide.
     return;
   }
+}
+
+/**
+ * What was first on the board within a day and is not any more. A day back from the
+ * newest board, and not since midnight, or there would be nothing in the morning.
+ */
+const FIRSTS_SHOWN = 12;
+async function showFirsts(token, months, month, lead) {
+  const now = month.snaps[month.snaps.length - 1].time;
+  const from = new Date(ms(now) - DAY).toISOString().slice(0, 16);
+  // On the first of a month, the day before is in another file.
+  const before = from.slice(0, 7) < month.month && months[months.length - 2];
+  const around = [...(before ? [await getMonth(before).catch(() => null)] : []), month].filter(Boolean);
+  const firsts = await getFirsts(around, around.flatMap((m) => m.snaps).filter((s) => s.time >= from));
+  if (token !== view) return;
+  const list = [...firsts].filter(([title]) => title !== lead).sort(([, a], [, b]) => (a < b ? 1 : -1));
+  if (!list.length) return;
+  const box = document.getElementById("firsts");
+  const rest = list.length - FIRSTS_SHOWN;
+  box.innerHTML = `<h2>近一天上过第一</h2>${list
+    .map(
+      ([title, time], i) => `<a href="${esc(topicUrl(time.slice(0, 7), title))}" ${i < FIRSTS_SHOWN ? "" : "hidden"}>
+      <i>${time.slice(0, 10) === now.slice(0, 10) ? "" : "昨天 "}${time.slice(11)}</i><span>${headline(title)}</span></a>`
+    )
+    .join("")}${rest > 0 ? `<button class="act">再显示 ${rest} 个</button>` : ""}`;
+  const button = box.querySelector("button");
+  if (button)
+    button.onclick = () => {
+      const more = box.querySelectorAll("a[hidden]");
+      more.forEach((a) => (a.hidden = false));
+      button.remove();
+      more[0].focus({ preventScroll: true });
+    };
+  box.hidden = false;
 }
 
 async function showYears(token, day) {

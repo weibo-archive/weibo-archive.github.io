@@ -163,13 +163,38 @@ export async function getBoardDetails(snap) {
   return new Map((line?.hot || []).map((t) => [t.title, t]));
 }
 
+const boardFiles = (snaps) => [...new Set(snaps.filter((s) => s.repo).map((s) => `${NEW(s.repo)}/boards/${dayOf(s)}.jsonl`))];
+
+/**
+ * What was in first place on these boards: Map(title => time it was first seen there).
+ * The index has only one board an hour, so the new format is read in full.
+ */
+export async function getFirsts(months, snaps) {
+  const firsts = new Map();
+  const add = (title, time) => {
+    if (!(firsts.get(title) <= time)) firsts.set(title, time);
+  };
+  const wanted = new Set(snaps);
+  for (const { topics } of months)
+    for (const [title, seen] of topics) for (const s of seen) if (s.rank === 1 && !s.later && wanted.has(s.snap)) add(title, s.snap.time);
+  // Without a file there is still what the index has.
+  const boards = (await Promise.all(boardFiles(snaps).map((file) => getLines(file).catch(() => [])))).flat();
+  const [from, to] = [snaps[0].time, snaps[snaps.length - 1].time];
+  for (const { at, hot } of boards) {
+    const time = at.slice(0, 16);
+    const first = time >= from && time <= to && hot?.find((t) => t.rank === 1 && !t.ad && !t.pinned);
+    if (first) add(first.title, time);
+  }
+  return firsts;
+}
+
 /**
  * Every board of the days a topic was listed, half an hour apart, or null if
  * there is only the old format or it would be too much to download.
  */
 export async function getCourse(title, seen) {
   if (seen.some((s) => !s.snap.repo)) return null;
-  const files = [...new Set(seen.map((s) => `${NEW(s.snap.repo)}/boards/${dayOf(s.snap)}.jsonl`))];
+  const files = boardFiles(seen.map((s) => s.snap));
   if (files.length > 5) return null;
   const boards = (await Promise.all(files.map(getLines))).flat().filter((l) => l.hot);
   const snaps = [];

@@ -64,16 +64,17 @@ h2 .sort { margin-inline-start: auto; display: flex; gap: 16px; font-size: 15px;
 .lead .excerpt { max-width: 46em; min-height: 3.6em; text-wrap: pretty; }
 .second, .third { display: grid; grid-template-columns: 1fr 1fr; gap: 0 56px; }
 .second { border-top: 1px solid var(--ink); padding-block: 22px 14px; }
-.front .second a, .front .third a, #years a { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: baseline; }
+.front .second a, .front .third a, .front section a { display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: baseline; }
 .second a { padding: 9px 0; font-size: 24px; font-weight: 900; line-height: 1.4; }
 .second i { font-weight: 400; }
 .third { grid-template-columns: repeat(3, 1fr); gap: 0 40px; }
 .third a { padding: 7px 0; font-size: 16px; line-height: 1.6; }
 .front > .act { display: inline-flex; align-items: center; margin-top: 10px; text-decoration: underline; }
-#years { display: grid; grid-template-columns: 1fr 1fr; gap: 0 56px; margin-top: 24px; }
-#years h2 { grid-column: 1 / -1; border-width: 1px 0 0; padding: 18px 0 8px; font-size: 19px; }
-#years a { grid-template-columns: 64px minmax(0, 1fr); padding: 6px 0; line-height: 1.6; }
-.lead:hover h1, .second a:hover span, .third a:hover span, .row:hover .name, .hit:hover .name, #years a:hover span { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px; }
+.front section { display: grid; grid-template-columns: 1fr 1fr; gap: 0 56px; margin-top: 24px; }
+.front section h2 { grid-column: 1 / -1; border-width: 1px 0 0; padding: 18px 0 8px; font-size: 19px; }
+.front section a { grid-template-columns: 5.4em minmax(0, 1fr); padding: 6px 0; line-height: 1.6; }
+.front section button { grid-column: 1 / -1; justify-self: start; }
+.lead:hover h1, .second a:hover span, .third a:hover span, .row:hover .name, .hit:hover .name, .front section a:hover span { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px; }
 
 /* The index is not there yet */
 .wait { max-width: 34em; margin: auto; padding: 64px 0 40px; text-align: center; }
@@ -216,7 +217,7 @@ svg .peak { fill: var(--red); font-size: 16px; font-weight: 900; }
   .pause { padding-inline-start: 66px; }
   .lead { padding: 20px 0 18px; }
   .lead h1 { font-size: 28px; }
-  .second, .third, #years { grid-template-columns: 1fr; }
+  .second, .third, .front section { grid-template-columns: 1fr; }
   .second { padding-block: 14px 8px; }
   .second a { font-size: 21px; padding: 7px 0; }
   .pick { padding: 4px 0; }
