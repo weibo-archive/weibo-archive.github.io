@@ -6,9 +6,7 @@ name: Index
 # list below every year.
 
 on:
-  schedule:
-    - cron: 23 */3 * * *
-  workflow_dispatch: # Run once by hand to index the existing months.
+  workflow_dispatch: # By hand, or by index-next.yml about three hours after the last run.
 
 permissions:
   contents: write
@@ -55,3 +53,23 @@ jobs:
           git add .
           git commit -q -m "Update index"
           git push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" index
+
+  next:
+    # Also after a failure, so that one bad run does not end the chain.
+    needs: index
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Line up the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for pause in 15 30 60 120 0; do
+            if gh workflow run index-next.yml; then exit 0; fi
+            sleep "$pause"
+          done
+          exit 1

@@ -8,11 +8,7 @@
 name: Crawl
 
 on:
-  schedule:
-    # How often: every half hour. Off the full hour, which is when GitHub delays
-    # or drops scheduled runs.
-    - cron: '7,37 * * * *'
-  workflow_dispatch:
+  workflow_dispatch: # By hand, or by crawl-next.yml about 25 minutes after the last run.
 
 # Two runs at once would push over each other.
 concurrency:
@@ -66,3 +62,23 @@ jobs:
       - name: Commit
         if: always()
         run: code/crawler/scripts/commit.sh data
+
+  next:
+    # Also after a failure, so that one bad run does not end the chain.
+    needs: crawl
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    steps:
+      - name: Line up the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for pause in 15 30 60 120 0; do
+            if gh workflow run crawl-next.yml; then exit 0; fi
+            sleep "$pause"
+          done
+          exit 1
