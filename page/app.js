@@ -125,36 +125,32 @@ function feed(list) {
 
 let unfolded = null; // The address of the page with all topics open, to come back to it.
 
-/** Every topic on these boards: who was first, who was in the top ten, and the rest on request. */
-async function topicsHtml(months, snaps, firstTitle, partsOf) {
-  const { listed, firsts } = await getListed(months, snaps);
-  const since = new Map(); // When a topic was first seen in first place.
-  for (const { time, title } of firsts) if (title && !since.has(title)) since.set(title, time);
-  const links = (titles) =>
-    `<div>${titles.map((t) => `<a href="${esc(topicUrl(listed.get(t)?.day || snaps[0].time.slice(0, 10), t))}">${headline(t)}</a>`).join("")}</div>`;
-  const others = [...listed].filter(([title]) => !since.has(title)).sort(([, a], [, b]) => (a.best || 99) - (b.best || 99));
-  const top = others.filter(([, t]) => t.best && t.best <= 10).map(([title]) => title);
-  const rest = others.slice(top.length).map(([title]) => title);
+/**
+ * Every topic on these boards: what was in the top ten, by the part of the day it got
+ * there, and the rest on request. Boards are too far apart to tell the minute.
+ */
+async function topicsHtml(months, snaps, name, partOf, newestFirst) {
+  const listed = await getListed(months, snaps);
+  const topics = [...listed].map(([title, topic]) => ({ title, ...topic }));
+  const links = (some) =>
+    `<div>${some.map((t) => `<a href="${esc(topicUrl(t.day, t.title))}">${headline(t.title)}</a>`).join("")}</div>`;
+  const turn = newestFirst ? -1 : 1;
+  const top = topics
+    .filter((t) => t.since)
+    .sort((a, b) => (a.since === b.since ? a.best - b.best : a.since < b.since ? -turn : turn));
+  const rest = topics.filter((t) => !t.since).sort((a, b) => (a.best || 99) - (b.best || 99));
+  const parts = new Map();
+  for (const t of top) parts.set(partOf(t.since), [...(parts.get(partOf(t.since)) || []), t]);
   return `${
-    since.size
-      ? `<section class="relay"><h2>${firstTitle}</h2>${[...partsOf(since, firsts)]
-          .map(([part, titles]) => `<h3>${part}</h3>${links(titles)}`)
-          .join("")}</section>`
+    top.length
+      ? `<section class="top"><h2>${name}</h2>${[...parts].map(([part, its]) => `<h3>${part}</h3>${links(its)}`).join("")}</section>`
       : ""
   }
-    ${top.length ? `<section class="group"><h2>上过前十</h2>${links(top)}</section>` : ""}
-    ${rest.length ? `<details class="group" ${unfolded === location.hash ? "open" : ""}><summary class="more"></summary>${links(rest)}</details>` : ""}`;
-}
-
-/** Boards are too far apart to tell the minute, so topics are put together by part of the day. */
-function byPart(entries, name) {
-  const parts = new Map();
-  for (const [title, time] of entries) parts.set(name(time), [...(parts.get(name(time)) || []), title]);
-  return parts;
+    ${rest.length ? `<details class="rest" ${unfolded === location.hash ? "open" : ""}><summary class="more"></summary>${links(rest)}</details>` : ""}`;
 }
 
 function useFold() {
-  const fold = main.querySelector("details.group");
+  const fold = main.querySelector("details.rest");
   const { hash } = location;
   if (fold) fold.ontoggle = () => (unfolded = fold.open ? hash : null);
 }
@@ -169,12 +165,8 @@ async function showHome(token) {
   const around = [...(before ? [await getMonth(before)] : []), month];
   const snaps = around.flatMap((m) => m.snaps).filter((s) => s.time > from);
   const today = (t) => t.slice(0, 10) === time.slice(0, 10);
-  const html = await topicsHtml(around, snaps, "近一天上过第一", (since, firsts) => {
-    // Newest first.
-    const now = firsts[firsts.length - 1].title;
-    const earlier = [...since].reverse().filter(([title]) => title !== now);
-    return [...(now ? [["现在", [now]]] : []), ...byPart(earlier, (t) => `${today(t) ? "" : "昨天"}${dayPart(t)}`)];
-  });
+  const partOf = (t) => `${today(t) ? "" : "昨天"}${dayPart(t)}`;
+  const html = await topicsHtml(around, snaps, "近一天上过前十", partOf, true);
   if (token !== view) return;
   main.innerHTML = `<div class="wrap front">${html}</div>`;
   useFold();
@@ -186,7 +178,7 @@ async function showDay(token, wanted) {
   const month = await getMonth(name);
   const days = [...new Set(month.snaps.map((s) => s.time.slice(0, 10)))];
   const day = days.filter((d) => d <= wanted).pop() || days[0];
-  const html = await topicsHtml([month], month.snaps.filter((s) => s.time.startsWith(day)), "这天上过第一", (since) => byPart(since, dayPart));
+  const html = await topicsHtml([month], month.snaps.filter((s) => s.time.startsWith(day)), "这天上过前十", dayPart);
   if (token !== view) return;
   document.title = `${dayText(day)} - 微博热搜存档`;
   // Going a day back from the first one of a month leads to the last one of the month before.
