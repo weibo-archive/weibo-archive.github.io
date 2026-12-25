@@ -1,0 +1,25 @@
+name: Crawler tests
+
+# The crawler itself runs in the data repositories, see crawler/README.md.
+
+on:
+  push:
+    paths: [crawler/**, .github/workflows/crawler.yml]
+  pull_request:
+    paths: [crawler/**, .github/workflows/crawler.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: crawler
+      - run: npm test
+        working-directory: crawler

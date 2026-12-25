@@ -1,0 +1,62 @@
+# Lives in the data repository (e.g. data-2027) as .github/workflows/crawl.yml and
+# writes to the repository it is in. To take the crawler from somewhere else, set
+# the repository variable CRAWLER_REPOSITORY.
+#
+# Being there matters: every run commits to that repository, so GitHub does not
+# see 60 days without activity and does not turn the schedule off. It also means
+# the workflow's own token is enough to push.
+name: Crawl
+
+on:
+  schedule:
+    # Off the full hour, which is when GitHub delays or drops scheduled runs.
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+
+# A run takes about an hour. The next one waits here and starts when it ends, so
+# a late or dropped trigger rarely leaves a gap. GitHub keeps only one waiting
+# run and marks the others as cancelled, which is fine.
+concurrency:
+  group: crawl
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  crawl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Get the crawler
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.CRAWLER_REPOSITORY || 'weibo-archive/weibo-archive.github.io' }}
+          path: code
+
+      - name: Get today's part of the data
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          today=$(TZ=Asia/Shanghai date +%F)
+          tomorrow=$(TZ=Asia/Shanghai date -d tomorrow +%F)
+          git clone --quiet --depth 1 --filter=blob:none --no-checkout \
+            "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" data
+          cd data
+          for day in "$today" "$tomorrow"; do
+            printf '/days/%s.json\n/boards/%s.jsonl\n/posts/%s/\n/comments/%s/\n' "$day" "$day" "$day" "$day"
+          done | git sparse-checkout set --no-cone --stdin
+          git checkout --quiet
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Crawl
+        run: |
+          npm ci --prefix code/crawler
+          node code/crawler/src/main.js --out data
+
+      - name: Commit
+        if: always()
+        run: code/crawler/scripts/commit.sh data
