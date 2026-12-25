@@ -8,6 +8,9 @@
 //
 //   stats.json     { "snaps", "topics", "first", "last" }, how much there is and from when
 //   days.json      { "2021-09": [0, 0, 0, 5, 24, ...], ... }, snapshots on each day of a month
+//   longest/2026.json   { "2026": period, "2026-12": period, ... }, topics by time on the board
+//   longest/week.json   the period of the last 7 days
+//                  A period is { "from", "to", "covered", "topics": [[title, minutes, month], ...] }
 //   years/12.json  { "12-25": { "2021": [title, ...], ... }, ... }, the leading topics of
 //                  that day in every year, for "on this day"
 //
@@ -171,20 +174,101 @@ function updateTitles(months, month, changed) {
     for (const name of Object.keys(old)) if (!versions[name]) rmSync(join(out, 'titles', `${name}.json`), { force: true });
 }
 
+const HOUR = 3600e3;
+const beijing = (t) => new Date(t + 8 * HOUR).toISOString().slice(0, 16);
+
+/**
+ * How long topics were listed between two times, estimated. A board speaks for the
+ * time halfway to the boards around it, but for an hour to each side at most. So it
+ * does not matter how often boards were stored, and a gap counts for nobody.
+ */
+function timeOnBoard(months, from, to) {
+    const topics = new Map();
+    let covered = 0;
+    for (const { month, snaps, topics: all } of months) {
+        const times = snaps.map(timeOf);
+        const sides = times.map((t, i) => {
+            if (t < from || t > to) return null;
+            const before = Math.min(HOUR, t - from, i ? (t - times[i - 1]) / 2 : HOUR);
+            const after = Math.min(HOUR, to - t, i + 1 < times.length ? (times[i + 1] - t) / 2 : HOUR);
+            covered += before + after;
+            return [before, after];
+        });
+        for (const [title, flat] of Object.entries(all)) {
+            let time = 0;
+            for (let i = 0, snap = 0; i < flat.length; i += 2) {
+                snap += flat[i];
+                // Pinned entries are placed by hand and stay all day.
+                if (!sides[snap] || !(flat[i + 1] % 100)) continue;
+                const [before, after] = sides[snap];
+                time += flat[i + 1] > 100 ? after : before + after;
+            }
+            if (!time) continue;
+            const known = topics.get(title);
+            if (!known) topics.set(title, { time, month, most: time });
+            else {
+                known.time += time;
+                if (time > known.most) Object.assign(known, { month, most: time });
+            }
+        }
+    }
+    return { from, to, covered, topics };
+}
+
+const period = ({ from, to, covered, topics }) => ({
+    from: beijing(from),
+    to: beijing(to),
+    covered: to > from ? +(covered / (to - from)).toFixed(3) : 0,
+    topics: [...topics].sort((a, b) => b[1].time - a[1].time).slice(0, 50).map(([title, t]) => [title, Math.round(t.time / 60e3), t.month]),
+});
+
+/** Periods of all months and years, from the oldest month on. */
+function longestTopics() {
+    const years = {};
+    const add = (month, data, first, last) => {
+        const [y, m] = month.split('-').map(Number);
+        const start = (y, m) => Date.UTC(y, m, 1) - 8 * HOUR;
+        const part = timeOnBoard([{ month, ...data }], Math.max(first, start(y, m - 1)), Math.min(last, start(y, m)));
+        const year = years[y] ??= { from: Math.max(first, start(y, 0)), to: Math.min(last, start(y + 1, 0)), covered: 0, topics: new Map(), months: {} };
+        year.months[month] = period(part);
+        year.covered += part.covered;
+        for (const [title, topic] of part.topics) {
+            const known = year.topics.get(title);
+            if (!known) year.topics.set(title, { ...topic });
+            else {
+                known.time += topic.time;
+                if (topic.most > known.most) Object.assign(known, { month: topic.month, most: topic.most });
+            }
+        }
+    };
+    const write = () => {
+        mkdirSync(join(out, 'longest'), { recursive: true });
+        for (const [y, year] of Object.entries(years))
+            writeFileSync(join(out, 'longest', `${y}.json`), JSON.stringify({ [y]: period(year), ...year.months }));
+    };
+    return { add, write };
+}
+
 /** Writes what is taken from all months together. */
 function summarize() {
     const months = readJson(join(out, 'months.json'), []);
     const all = new Set();
     const years = {};
     const perDay = {};
-    const times = [];
     let count = 0;
+    const edge = (month, at) => month ? timeOf(readJson(join(out, `${month}.json`)).snaps.at(at)) : 0;
+    const filled = months.filter(m => readJson(join(out, `${m}.json`)).snaps.length);
+    const first = edge(filled[0], 0);
+    const last = edge(filled.at(-1), -1);
+    const longest = longestTopics();
+    const recent = [];
     for (const month of months) {
         const { snaps, topics } = readJson(join(out, `${month}.json`));
         if (!snaps.length) continue;
         const days = snaps.map(id => new Date(timeOf(id) + 8 * 3600e3).toISOString());
         count += snaps.length;
-        times.push(days[0], days[days.length - 1]);
+        longest.add(month, { snaps, topics }, first, last);
+        if (filled.slice(-2).includes(month)) recent.push({ month, snaps, topics });
         perDay[month] = Array(new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).getUTCDate()).fill(0);
         for (const day of days) perDay[month][day.slice(8, 10) - 1]++;
         const points = new Map();
@@ -206,9 +290,9 @@ function summarize() {
     mkdirSync(join(out, 'years'), { recursive: true });
     for (const [month, days] of Object.entries(years)) writeFileSync(join(out, 'years', `${month}.json`), JSON.stringify(days));
     writeFileSync(join(out, 'days.json'), JSON.stringify(perDay));
-    times.sort();
-    const [first, last] = [times[0], times[times.length - 1]].map(t => t?.slice(0, 16));
-    writeFileSync(join(out, 'stats.json'), JSON.stringify({ snaps: count, topics: all.size, first, last }));
+    longest.write();
+    if (filled.length) writeFileSync(join(out, 'longest', 'week.json'), JSON.stringify(period(timeOnBoard(recent, last - 7 * 24 * HOUR, last))));
+    writeFileSync(join(out, 'stats.json'), JSON.stringify({ snaps: count, topics: all.size, first: beijing(first), last: beijing(last) }));
 }
 
 mkdirSync(out, { recursive: true });

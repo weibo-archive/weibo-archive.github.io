@@ -37,6 +37,16 @@ function notReady(error) {
 /** { snaps, topics, first, last }: how many are stored, and the times of the first and last board. */
 export const getStats = () => getJson(`${INDEX}/stats.json`);
 
+/**
+ * Topics by how long they were on the board in a period: "week" for the last 7 days,
+ * "2026" or "2026-12". { from, to, covered, topics: [[title, minutes, month], ...] },
+ * where covered is the part of the time that boards were stored for, 0 to 1.
+ */
+export const getLongest = (period) =>
+  period === "week"
+    ? getJson(`${INDEX}/longest/week.json`)
+    : getJson(`${INDEX}/longest/${period.slice(0, 4)}.json`).then((year) => year[period]);
+
 /** { "2021-09": [0, 0, 0, 5, ...] }: how many boards each day of a month has. */
 export const getDays = () => getJson(`${INDEX}/days.json`);
 

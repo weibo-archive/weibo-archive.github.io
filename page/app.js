@@ -1,4 +1,4 @@
-import { boardOf, getBoardDetails, getCourse, getDays, getMonth, getMonths, getPosts, getStats, getTitleFiles, getTitles, getYearsBefore, timeOf, weiboSearch } from "./source.js";
+import { boardOf, getBoardDetails, getCourse, getDays, getLongest, getMonth, getMonths, getPosts, getStats, getTitleFiles, getTitles, getYearsBefore, timeOf, weiboSearch } from "./source.js";
 
 const main = document.getElementById("main");
 const searchBox = document.querySelector("#top input");
@@ -178,6 +178,107 @@ const feedHtml = (name) => `<h2>${name}<span class="dim" role="status"></span>
     <span class="sort"><button data-sort="read">按热度</button><button data-sort="time">按时间</button></span></h2>
   <div class="posts"></div>`;
 
+/* ---------- longest on the board ---------- */
+
+const lengthText = (minutes) =>
+  minutes < 60 ? "不到 1 小时" : minutes < 72 * 60 ? `约 ${Math.round(minutes / 60)} 小时` : `约 ${+(minutes / 1440).toFixed(1)} 天`;
+const periodText = (p) => (p.length > 4 ? monthText(p) : `${p}年`);
+const shortDay = (t) => `${+t.slice(5, 7)}月${+t.slice(8, 10)}日`;
+
+/** What the numbers cover and how far they can be trusted. */
+function coverText({ from, to, covered }) {
+  // A period ends at midnight, which is the day before for a reader.
+  const until = new Date(ms(to) - 1).toISOString();
+  const days = from.slice(0, 10) === until.slice(0, 10) ? shortDay(from) : `${shortDay(from)}至${shortDay(until)}`;
+  return `${days}，${
+    covered < 0.8 ? `其中只有约 ${Math.max(1, Math.round(covered * 100))}% 的时间存到了，实际可能更久` : "按估算的时长排，没存到的时段不算"
+  }`;
+}
+const longestRows = (topics, numbered) =>
+  topics
+    .map(
+      ([title, minutes, month], i) => `<a class="row ${numbered ? (i < 3 ? "high" : "") : "plain"}" style="--bar:${(100 * minutes) / topics[0][1]}%" href="${esc(topicUrl(month, title))}">
+      ${numbered ? `<i>${i + 1}</i>` : ""}<span class="name">${esc(title)}</span><small>${lengthText(minutes)}</small></a>`
+    )
+    .join("");
+
+/** On the front page: the week, the month and the year, or the ones before if these have just begun. */
+let chosen = "month";
+async function showLongest(token, now) {
+  const box = main.querySelector(".longest");
+  const [year, month, day] = [now.slice(0, 4), now.slice(0, 7), +now.slice(8, 10)];
+  const newMonth = day <= 3;
+  const newYear = month.endsWith("-01");
+  const before = new Date(ms(`${month}-01`) - 1).toISOString().slice(0, 7);
+  const periods = {
+    week: ["最近 7 天", "week"],
+    month: newMonth ? ["上月", before] : ["本月", month],
+    year: newYear ? ["去年", `${year - 1}`] : ["本年", year],
+  };
+  const draw = async () => {
+    const wanted = chosen;
+    const [name, period] = periods[wanted];
+    const data = await getLongest(period).catch(() => null);
+    if (token !== view || wanted !== chosen) return;
+    if (!data?.topics.length && box.hidden) {
+      // Nothing for the first choice, so start with one that has something.
+      const next = { month: "year", year: "week" }[wanted];
+      if (next) {
+        chosen = next;
+        await draw();
+      }
+      return;
+    }
+    box.innerHTML = `<h2>${wanted === "week" ? name : periodText(period)}在榜最久
+      <span class="sort">${Object.entries(periods)
+        .map(([key, [text]]) => `<button data-period="${key}" aria-pressed="${key === wanted}">${text}</button>`)
+        .join("")}</span></h2>
+      ${
+        data?.topics.length
+          ? `<p class="cover dim">${coverText(data)}</p><div class="columns">${longestRows(data.topics.slice(0, 12))}</div>`
+          : '<p class="note">这段时间还没有数据。</p>'
+      }
+      <a class="act" href="#/l/${period}">看完整排行，或选别的年月</a>`;
+    box.hidden = false;
+  };
+  box.onclick = async ({ target }) => {
+    if (!target.dataset.period) return;
+    chosen = target.dataset.period;
+    await draw();
+    box.querySelector(`[data-period=${chosen}]`)?.focus({ preventScroll: true });
+  };
+  await draw();
+}
+
+async function showRanking(token, wanted) {
+  const months = await getMonths();
+  if (token !== view) return;
+  const years = [...new Set(months.map((m) => m.slice(0, 4)))].reverse();
+  const period = wanted === "week" || months.includes(wanted) || years.includes(wanted) ? wanted : months[months.length - 1];
+  const year = period === "week" ? "" : period.slice(0, 4);
+  const link = (to, text) => `<a href="#/l/${to}" ${to === period ? 'aria-current="true"' : ""}>${text}</a>`;
+  const name = `${period === "week" ? "最近 7 天" : periodText(period)}在榜最久`;
+  document.title = `${name} - 微博热搜存档`;
+  main.innerHTML = `<div class="wrap">
+    <p class="years periods">${link("week", "最近 7 天")}${years.map((y) => `<a href="#/l/${y}" ${y === year ? 'aria-current="true"' : ""}>${y}</a>`).join("")}</p>
+    ${
+      year
+        ? `<p class="years months">${link(year, "全年")}${Array.from({ length: 12 }, (_, i) => {
+            const m = `${year}-${String(i + 1).padStart(2, "0")}`;
+            return months.includes(m) ? link(m, `${i + 1}月`) : `<span class="dim">${i + 1}月</span>`;
+          }).join("")}</p>`
+        : ""
+    }
+    <div class="ranking"><h1>${name}</h1><p class="cover dim">正在读取…</p><div class="columns"></div></div></div>`;
+  const box = main.querySelector(".ranking");
+  const data = await getLongest(period).catch((e) => {
+    throw e.message === "404" ? problem("排行还没有算好，请稍后再来。") : e;
+  });
+  if (token !== view) return;
+  box.querySelector(".cover").textContent = data?.topics.length ? coverText(data) : "这段时间没有数据。";
+  box.querySelector(".columns").innerHTML = longestRows(data?.topics || [], true);
+}
+
 /* ---------- front page ---------- */
 
 const seal = (tag) => `<b class="seal ${tag === "新" ? "new" : ""}">${esc(tag)}</b>`;
@@ -201,10 +302,6 @@ async function showHome(token) {
   const top = board.filter((b) => b.rank).slice(0, 5);
   const rest = board.filter((b) => !top.includes(b));
   const lately = month.snaps.filter((s) => ms(snap.time) - ms(s.time) <= 864e5);
-  const often = [...month.topics]
-    .filter(([, seen]) => seen.length > 1 && seen.some((s) => s.rank))
-    .sort((a, b) => b[1].length - a[1].length)
-    .slice(0, 12);
   const url = (title) => esc(topicUrl(month.month, title));
   const heat = (b) => `<span data-heat="${esc(b.title)}" data-label="热度 "></span>`;
   const [lead, ...second] = top;
@@ -234,19 +331,11 @@ async function showHome(token) {
     <section><h2>榜上其他话题</h2><div class="columns">${rest
       .map((b) => row(month, snap, b, topicUrl(month.month, b.title)))
       .join("")}</div></section>
-    ${
-      often.length
-        ? `<section><h2>${monthText(month.month)}在榜最多<span class="dim">这个月存了 ${month.snaps.length} 次榜单</span></h2>
-      <div class="columns">${often
-        .map(
-          ([title, seen]) => `<a class="row plain" style="--bar:${(100 * seen.length) / often[0][1].length}%" href="${url(title)}"><span class="name">${esc(title)}</span><small>${seen.length} 次</small></a>`
-        )
-        .join("")}</div></section>`
-        : ""
-    }</div>`;
+    <section class="longest" hidden></section></div>`;
   if (recent.length > 1) chart(main.querySelector(".lead svg"), lately, recent);
   addHeat(token, snap);
   showYears(token, snap.time.slice(0, 10));
+  showLongest(token, snap.time);
   top.forEach(async ({ title }) => {
     const posts = await getPosts(snap, title).catch(() => []);
     if (token !== view) return;
@@ -780,6 +869,7 @@ async function showBoard(token, time, title) {
 //  #/                         front page
 //  #/s/<words>                search
 //  #/t/2026-12/<title>        a topic
+//  #/l/week, #/l/2026, #/l/2026-12  topics by time on the board
 //  #/d, #/d/2026, #/d/2026-12  the days of a year, with a month opened
 //  #/d/2026-12-24             a day, on the board of its evening
 //  #/d/2026-12-24T23:51       a board
@@ -828,12 +918,13 @@ async function route() {
   const word = page === "s" ? decode(a) || "" : "";
   if (document.activeElement !== searchBox) searchBox.value = word;
   document.querySelectorAll("[data-nav]").forEach((link) => {
-    if (link.dataset.nav === (page === "d" ? "board" : page === "" ? "home" : "")) link.setAttribute("aria-current", "page");
+    if (link.dataset.nav === ({ d: "board", l: "ranking", "": "home" }[page])) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
   try {
     if (page === "s" && word) await showSearch(token, word, /^\d{4}$/.test(b) ? b : "", y);
     else if (page === "t" && b) await showTopic(token, a, decode(b));
+    else if (page === "l") await showRanking(token, a || "");
     else if (page === "d") {
       await showBoard(token, a || "", decode(b));
       if (onClock && token === view) main.querySelector(".track")?.focus({ preventScroll: true });

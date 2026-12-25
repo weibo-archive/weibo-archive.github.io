@@ -118,6 +118,14 @@ figure .chart { margin-top: 0; }
 .hit .name { font-size: 18px; }
 mark { background: none; color: var(--red); font-weight: 900; }
 
+.cover { padding: 8px 0; }
+.longest > .act { display: inline-flex; align-items: center; margin-top: 8px; }
+.periods { padding-top: 12px; font-size: 21px; }
+.months { border-top: 1px solid var(--line); gap: 0 18px; }
+.months > .dim { line-height: 40px; opacity: 0.6; }
+.ranking h1 { padding: 26px 0 0; font-size: clamp(28px, 4.6vw, 46px); font-weight: 900; line-height: 1.3; }
+.ranking .columns { columns: 2 340px; border-top: 4px solid var(--ink); margin-top: 8px; }
+
 /* Topic story */
 .story { padding-top: 28px; }
 .story h1 { font-size: clamp(30px, 5.4vw, 50px); font-weight: 900; line-height: 1.3; text-wrap: balance; text-align: center; overflow-wrap: anywhere; }
@@ -201,7 +209,8 @@ svg .peak { fill: var(--red); font-size: 16px; font-weight: 900; }
   .ear b { font-size: 15px; }
   .nav { margin-top: 0; border-top: 1px solid var(--line); }
   .nav { gap: 14px; }
-  .nav nav { gap: 16px; }
+  .nav nav { gap: 13px; }
+  .periods, .months { justify-content: start; }
   .nav input { padding-inline-start: 12px; }
   .front { display: block; padding-top: 20px; }
   .second { margin: 20px 0 0; padding: 0; border: 0; border-top: 1px solid var(--ink); }
