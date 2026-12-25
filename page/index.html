@@ -10,24 +10,19 @@
   </head>
   <body>
     <header id="top">
-      <div class="mast">
-        <p class="ear"></p>
-        <a class="home" href="#/">微博热搜存档</a>
-        <p class="ear"></p>
-      </div>
-      <div class="nav">
-        <nav>
-          <a href="#/" data-nav="home">最近</a>
-          <a href="#/d" data-nav="board">按日期看</a>
-          <a href="#/l" data-nav="ranking">排行</a>
-        </nav>
-        <form role="search">
-          <input type="search" aria-label="搜索上过热搜的话题" placeholder="搜索上过热搜的话题" enterkeyhint="search" />
-        </form>
-      </div>
+      <a class="home" href="#/">微博热搜存档</a>
+      <nav>
+        <a href="#/" data-nav="home">最近</a>
+        <a href="#/d" data-nav="board">按日期看</a>
+        <a href="#/l" data-nav="ranking">排行</a>
+      </nav>
+      <form role="search">
+        <input type="search" aria-label="搜索上过热搜的话题" placeholder="搜索上过热搜的话题" enterkeyhint="search" />
+      </form>
     </header>
     <main id="main"></main>
     <footer>
+      <span id="stats"></span>
       自动存档的微博热搜，时间都是北京时间。微博不让外站显示图片，所以只注明配图数量。
       <a href="https://github.com/weibo-archive">数据</a>
       <a href="https://github.com/weibo-archive/weibo-archive.github.io">源码</a>

@@ -201,61 +201,13 @@ function coverText({ from, to, covered }) {
     covered < 0.8 ? `其中只有约 ${Math.max(1, Math.round(covered * 100))}% 的时间存到了，实际可能更久` : "按估算的时长排，没存到的时段不算"
   }`;
 }
-const longestRows = (topics, numbered) =>
+const longestRows = (topics) =>
   topics
     .map(
-      ([title, minutes, month], i) => `<a class="row ${numbered ? (i < 3 ? "high" : "") : "plain"}" href="${esc(topicUrl(month, title))}">
-      ${numbered ? `<i>${i + 1}</i>` : ""}<span class="name">${esc(title)}</span><small>${lengthText(minutes)}</small></a>`
+      ([title, minutes, month], i) => `<a class="row ${i < 3 ? "high" : ""}" href="${esc(topicUrl(month, title))}">
+      <i>${i + 1}</i><span class="name">${esc(title)}</span><small>${lengthText(minutes)}</small></a>`
     )
     .join("");
-
-/** On the front page: the week, the month and the year, or the ones before if these have just begun. */
-let chosen = "month";
-async function showLongest(token, now) {
-  const box = main.querySelector(".longest");
-  const [year, month, day] = [now.slice(0, 4), now.slice(0, 7), +now.slice(8, 10)];
-  const newMonth = day <= 3;
-  const newYear = month.endsWith("-01");
-  const before = new Date(ms(`${month}-01`) - 1).toISOString().slice(0, 7);
-  const periods = {
-    week: ["最近 7 天", "week"],
-    month: newMonth ? ["上月", before] : ["本月", month],
-    year: newYear ? ["去年", `${year - 1}`] : ["本年", year],
-  };
-  const draw = async () => {
-    const wanted = chosen;
-    const [name, period] = periods[wanted];
-    const data = await getLongest(period).catch(() => null);
-    if (token !== view || wanted !== chosen) return;
-    if (!data?.topics.length && box.hidden) {
-      // Nothing for the first choice, so start with one that has something.
-      const next = { month: "year", year: "week" }[wanted];
-      if (next) {
-        chosen = next;
-        await draw();
-      }
-      return;
-    }
-    box.innerHTML = `<h2>${wanted === "week" ? name : periodText(period)}在榜最久
-      <span class="sort">${Object.entries(periods)
-        .map(([key, [text]]) => `<button data-period="${key}" aria-pressed="${key === wanted}">${text}</button>`)
-        .join("")}</span></h2>
-      ${
-        data?.topics.length
-          ? `<p class="cover dim">${coverText(data)}</p><div class="columns">${longestRows(data.topics.slice(0, 12))}</div>`
-          : '<p class="note">这段时间还没有数据。</p>'
-      }
-      <a class="act" href="#/l/${period}">看完整排行，或选别的年月</a>`;
-    box.hidden = false;
-  };
-  box.onclick = async ({ target }) => {
-    if (!target.dataset.period) return;
-    chosen = target.dataset.period;
-    await draw();
-    box.querySelector(`[data-period=${chosen}]`)?.focus({ preventScroll: true });
-  };
-  await draw();
-}
 
 async function showRanking(token, wanted) {
   const months = await getMonths();
@@ -283,7 +235,7 @@ async function showRanking(token, wanted) {
   });
   if (token !== view) return;
   box.querySelector(".cover").textContent = data?.topics.length ? coverText(data) : "这段时间没有数据。";
-  box.querySelector(".columns").innerHTML = longestRows(data?.topics || [], true);
+  box.querySelector(".columns").innerHTML = longestRows(data?.topics || []);
 }
 
 /* ---------- front page ---------- */
@@ -294,90 +246,51 @@ async function showHome(token) {
   if (token !== view) return;
   const snap = month.snaps[month.snaps.length - 1];
   const board = boardOf(month, snap);
-  const top = board.filter((b) => b.rank).slice(0, 5);
-  const rest = board.filter((b) => !top.includes(b));
-  // On the first of a month, the day before is in another file.
-  const around = snap.time.slice(8, 10) === "01" && months.length > 1 ? [await getMonth(months[months.length - 2]), month] : [month];
-  if (token !== view) return;
-  const lately = around.flatMap((m) => m.snaps).filter((s) => ms(snap.time) - ms(s.time) <= DAY);
-  const seenLately = (title) => around.flatMap((m) => m.topics.get(title) || []).filter((s) => lately.includes(s.snap));
-  const reach = reaches(lately);
-  const stay = (b) => {
-    const seen = seenLately(b.title);
-    if (seen.length < 2) return "刚上榜";
-    const time = seen.reduce((sum, s) => sum + reach.get(s.snap)[1] - (s.later ? ms(s.snap.time) : reach.get(s.snap)[0]), 0);
-    const best = Math.min(...seen.map((s) => s.rank || Infinity));
-    return `近一天在榜${lengthText(time / 60e3)}${best < b.rank ? `，最高第 ${best}` : ""}`;
-  };
+  const [lead, ...others] = board.filter((b) => b.rank).slice(0, 20);
   const url = (title) => esc(topicUrl(month.month, title));
-  const heat = (b) => `<span data-heat="${esc(b.title)}" data-label="热度 "></span>`;
-  const [lead, ...second] = top;
+  const link = (b) => `<a href="${url(b.title)}"><i>${b.rank}</i><span>${headline(b.title)}</span></a>`;
 
-  main.innerHTML = `<div class="wrap">
-    <div class="front">
-      ${
-        lead
-          ? `<div class="lead"><a href="${url(lead.title)}">
-        <p class="kicker"><b>头条</b><span>${timeText(snap.time)} 排第 1</span>${heat(lead)}<span>${stay(lead)}</span></p>
-        <h1>${headline(lead.title)}</h1>
-        <p class="excerpt" data-excerpt="${esc(lead.title)}" data-length="220"></p>
-        <div class="voices"></div></a></div>`
-          : ""
-      }
-      <div class="second">${second
-        .map(
-          (b) => `<a href="${url(b.title)}"><i>${b.rank}</i><div><h3>${headline(b.title)}</h3>
-          <p class="facts dim"><span>${changeOf(month, snap, b.title, b.rank).replace("新", "")}</span>${heat(b)}<span>${stay(b)}</span></p>
-          <p class="excerpt" data-excerpt="${esc(b.title)}" data-length="46"></p></div></a>`
-        )
-        .join("")}</div>
-    </div></div>
-    <div id="years" hidden></div>
-    <div class="wrap">
-    <section><h2>榜上其他话题</h2><div class="columns">${rest
-      .map((b) => row(month, snap, b, topicUrl(month.month, b.title)))
-      .join("")}</div></section>
-    <section class="longest" hidden></section></div>`;
-  addHeat(token, snap);
+  // One leading story. Everything after it is only a title, and smaller the further down.
+  main.innerHTML = `<div class="wrap front">
+    ${
+      lead
+        ? `<a class="lead" href="${url(lead.title)}">
+      <p class="dim">${dayText(snap.time)} ${snap.time.slice(11, 16)}　热搜第一</p>
+      <h1>${headline(lead.title)}</h1>
+      <p class="excerpt"></p></a>`
+        : ""
+    }
+    <div class="second">${others.slice(0, 4).map(link).join("")}</div>
+    <div class="third">${others.slice(4).map(link).join("")}</div>
+    <a class="act" href="${boardUrl(snap.time)}">看完整榜单，共 ${board.length} 条</a>
+    <section id="years" hidden></section></div>`;
   showYears(token, snap.time.slice(0, 10));
-  showLongest(token, snap.time);
-  top.forEach(async ({ title }) => {
-    const posts = await getPosts(snap, title).catch(() => []);
-    if (token !== view) return;
-    const [best, ...others] = group(posts).filter((p) => plain(p.text).length > 20 && !p.notes.includes("推广"));
-    const el = [...main.querySelectorAll("[data-excerpt]")].find((e) => e.dataset.excerpt === title);
-    if (!best || !el) return;
-    const quote = (p, length) => {
-      const text = p.text
-        .replaceAll(`#${title}#`, "")
-        .replace(/#([^#\n]{1,60})#/g, "$1 ")
-        .replace(/\S{1,20}的微博视频/g, "")
-        .replace(/\s+/g, " ")
-        .replace(/【\s*】/g, "")
-        .trim();
-      return text.length > length ? `${text.slice(0, length)}…` : text;
-    };
-    el.textContent = `${best.user}：${quote(best, +el.dataset.length)}`;
-    // Two more voices under the leading story, where there is room beside the others.
-    if (title === lead.title)
-      main.querySelector(".voices").innerHTML = others
-        .slice(0, 2)
-        .map((p) => `<div><b>${esc(p.user)}</b><p>${esc(quote(p, 130))}</p>${p.likes ? `<small class="dim">赞 ${big(p.likes)}</small>` : ""}</div>`)
-        .join("");
-  });
+  if (!lead) return;
+  const posts = await getPosts(snap, lead.title).catch(() => []);
+  if (token !== view) return;
+  for (const p of group(posts)) {
+    if (p.notes.includes("推广")) continue;
+    // Tags before or after the text say nothing new, but one inside is part of a sentence.
+    const text = p.text
+      .replace(/^(\s*#[^#\n]{1,60}#)+|(#[^#\n]{1,60}#\s*)+$/g, "")
+      .replace(/#([^#\n]{1,60})#/g, "$1 ")
+      .replace(/\S{1,20}的微博视频/g, "")
+      .replace(/\s+/g, " ")
+      .replace(/【\s*】/g, "")
+      .trim();
+    if (text.length <= 20) continue;
+    main.querySelector(".excerpt").textContent = `${p.user}：${text.slice(0, 90)}${text.length > 90 ? "…" : ""}`;
+    return;
+  }
 }
 
 async function showYears(token, day) {
   const years = await getYearsBefore(day).catch(() => []);
   if (token !== view || !years.length) return;
   const box = document.getElementById("years");
-  box.innerHTML = `<div class="wrap"><h2>往年今日<span class="dim">${+day.slice(5, 7)}月${+day.slice(8)}日的热搜</span></h2><div class="grid">${years
-    .map(
-      ([year, titles]) => `<div><a class="year" href="${boardUrl(`${year}${day.slice(4)}`)}">${year}</a>${titles
-        .map((title) => `<a href="${esc(topicUrl(`${year}${day.slice(4, 7)}`, title))}">${headline(title)}</a>`)
-        .join("")}</div>`
-    )
-    .join("")}</div></div>`;
+  box.innerHTML = `<h2>往年今日</h2>${years
+    .map(([year, [title]]) => `<a href="${esc(topicUrl(`${year}${day.slice(4, 7)}`, title))}"><i>${year}</i><span>${headline(title)}</span></a>`)
+    .join("")}`;
   box.hidden = false;
 }
 
@@ -1177,25 +1090,11 @@ document.querySelector("#top form").onsubmit = (e) => {
   searchBox.blur();
 };
 
-/* ---------- masthead ---------- */
-
-function lunar(day) {
-  try {
-    const date = new Intl.DateTimeFormat("zh-CN-u-ca-chinese", { dateStyle: "long", timeZone: "UTC" }).format(new Date(ms(day)));
-    return date.match(/\D{2}年\D+$/)?.[0] || "";
-  } catch {
-    return "";
-  }
-}
-function masthead(day, stats) {
-  const [left, right] = document.querySelectorAll("#top .ear");
-  const old = lunar(day);
-  left.innerHTML = `<b>${dayText(day)}</b><span>${weekday(day)}</span>${old ? `<span>农历${old}</span>` : ""}`;
-  if (stats)
-    right.innerHTML = `<b>第 ${stats.snaps.toLocaleString("en")} 次存档</b><span>收录 ${stats.topics.toLocaleString("en")} 个话题</span><span>${monthText(stats.first.slice(0, 7))}起</span>`;
-}
-masthead(new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10));
-getStats().then((stats) => masthead(stats.last.slice(0, 10), stats)).catch(() => {});
+getStats()
+  .then(({ snaps, topics, first }) => {
+    document.getElementById("stats").textContent = `${monthText(first.slice(0, 7))}起存档 ${snaps.toLocaleString("en")} 次，收录 ${topics.toLocaleString("en")} 个话题。`;
+  })
+  .catch(() => {});
 
 addEventListener("hashchange", route);
 route();
